@@ -92,168 +92,216 @@ describe("membership service integration tests (TDD)", () => {
     await connection.delete(gyms);
   });
 
-  describe("createMembership", () => {
-    test("should create active membership and compute correct endDate (startDate + 30 days)", async () => {
-      const now = new Date();
-      const result = await membershipService.createMembership(gymId, {
-        userId: memberId,
-        planId: planId,
-        startDate: now,
-      });
+  describe("purchaseMembership", () => {
+    const dayMs = 24 * 60 * 60 * 1000;
+    const purchase = (
+      targetMemberId: string,
+      targetPlanId: string = planId,
+    ) =>
+      membershipService.purchaseMembership(
+        gymId,
+        staffId,
+        targetMemberId,
+        targetPlanId,
+        { paymentMethod: "cash" },
+      );
+    const addMember = async (
+      name: string,
+      phoneNumber: string,
+      extra: Partial<typeof members.$inferInsert> = {},
+    ) => {
+      const [member] = await connection
+        .insert(members)
+        .values({ gymId, name, phoneNumber, ...extra })
+        .returning();
+      return member;
+    };
+    const membershipsOf = (targetMemberId: string) =>
+      connection
+        .select()
+        .from(memberships)
+        .where(eq(memberships.memberId, targetMemberId));
+
+    test("creates an active membership that ends at the end of the plan's last day", async () => {
+      const result = await purchase(memberId);
 
       expect(result.ok).toBe(true);
-      if (result.ok) {
-        expect(result.status).toBe(201);
-        expect(result.data.gymId).toBe(gymId);
-        expect(result.data.memberId).toBe(memberId);
-        expect(result.data.planId).toBe(planId);
-        expect(result.data.status).toBe("active");
+      if (!result.ok) return;
+      expect(result.status).toBe(201);
+      const { membership } = result.data;
+      expect(membership.gymId).toBe(gymId);
+      expect(membership.memberId).toBe(memberId);
+      expect(membership.planId).toBe(planId);
+      expect(membership.status).toBe("active");
 
-        const expectedEndDate = new Date(
-          now.getTime() + 30 * 24 * 60 * 60 * 1000,
-        );
-        expect(new Date(result.data.endDate).getDate()).toBe(
-          expectedEndDate.getDate(),
-        );
-
-        // Verify end-of-day normalization (23:59:59.999)
-        const endDateObj = new Date(result.data.endDate);
-        expect(endDateObj.getHours()).toBe(23);
-        expect(endDateObj.getMinutes()).toBe(59);
-        expect(endDateObj.getSeconds()).toBe(59);
-      }
+      const expectedEnd = new Date(membership.startDate.getTime() + 30 * dayMs);
+      expect(membership.endDate.getDate()).toBe(expectedEnd.getDate());
+      expect(membership.endDate.getHours()).toBe(23);
+      expect(membership.endDate.getMinutes()).toBe(59);
+      expect(membership.endDate.getSeconds()).toBe(59);
     });
 
-    test("should fail with 404 NOT_FOUND if userId does not exist", async () => {
-      const result = await membershipService.createMembership(gymId, {
-        userId: "00000000-0000-0000-0000-000000000000",
-        planId: planId,
-      });
+    test("records the payment at the plan price, by the staff member who sold it", async () => {
+      const result = await purchase(memberId);
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.status).toBe(404);
-        expect(result.error.code).toBe("NOT_FOUND");
-      }
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const [payment] = await connection
+        .select()
+        .from(payments)
+        .where(eq(payments.membershipId, result.data.membership.id));
+      expect(payment.amount).toBe(2500);
+      expect(payment.paymentMethod).toBe("cash");
+      expect(payment.recordedBy).toBe(staffId);
     });
 
-    test("should fail with 404 NOT_FOUND if planId does not exist", async () => {
-      const result = await membershipService.createMembership(gymId, {
-        userId: memberId,
-        planId: "00000000-0000-0000-0000-000000000000",
-      });
+    test("stacks a renewal on the end date of the active membership", async () => {
+      const member = await addMember("Stacking Member", "+251911000100");
 
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.status).toBe(404);
-        expect(result.error.code).toBe("NOT_FOUND");
-      }
-    });
+      const first = await purchase(member.id);
+      const second = await purchase(member.id);
 
-    test("should fail with 403 FORBIDDEN if target member is banned", async () => {
-      const [bannedUser] = await connection
-        .insert(members)
-        .values({
-          gymId,
-          name: "Banned Gym Member",
-          phoneNumber: "+251977889900",
-          status: "banned",
-        })
-        .returning();
-
-      const result = await membershipService.createMembership(gymId, {
-        userId: bannedUser.id,
-        planId: planId,
-      });
-
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.status).toBe(403);
-        expect(result.error.code).toBe("FORBIDDEN");
-      }
-    });
-
-    test("should fail with 404 NOT_FOUND if target user is an operator staff (not a CRM member)", async () => {
-      const result = await membershipService.createMembership(gymId, {
-        userId: staffId,
-        planId: planId,
-      });
-
-      expect(result.ok).toBe(false);
-      if (!result.ok) {
-        expect(result.status).toBe(404);
-        expect(result.error.code).toBe("NOT_FOUND");
-      }
-    });
-
-    test("should stack renewal start date on top of active membership end date", async () => {
-      // 1. Create initial active membership
-      const now = new Date();
-      const initialMembershipResult = await membershipService.createMembership(
-        gymId,
-        {
-          userId: memberId,
-          planId: planId,
-          startDate: now,
-        },
+      expect(first.ok && second.ok).toBe(true);
+      if (!first.ok || !second.ok) return;
+      expect(second.data.membership.startDate.getTime()).toBe(
+        first.data.membership.endDate.getTime(),
       );
-      expect(initialMembershipResult.ok).toBe(true);
-
-      if (initialMembershipResult.ok) {
-        const initialEndDate = new Date(initialMembershipResult.data.endDate);
-
-        // 2. Renew membership while first one is still active
-        const renewalMembershipResult =
-          await membershipService.createMembership(gymId, {
-            userId: memberId,
-            planId: planId,
-          });
-
-        expect(renewalMembershipResult.ok).toBe(true);
-        if (renewalMembershipResult.ok) {
-          // New startDate should match first membership's endDate!
-          expect(
-            new Date(renewalMembershipResult.data.startDate).getTime(),
-          ).toBe(initialEndDate.getTime());
-        }
-      }
     });
 
-    test("should handle concurrent membership creation requests without race conditions", async () => {
-      // 1. Seed fresh member
-      const [concurrentMember] = await connection
+    test("an expired member's new membership starts now", async () => {
+      const member = await addMember("Expired Member Renewing", "+251911000103");
+      await connection.insert(memberships).values({
+        gymId,
+        memberId: member.id,
+        planId,
+        startDate: new Date(Date.now() - 40 * dayMs),
+        endDate: new Date(Date.now() - 10 * dayMs),
+      });
+
+      const before = Date.now();
+      const result = await purchase(member.id);
+
+      expect(result.ok).toBe(true);
+      if (!result.ok) return;
+      const startedAgo = result.data.membership.startDate.getTime() - before;
+      expect(Math.abs(startedAgo)).toBeLessThan(5000);
+    });
+
+    test("reactivates an inactive member", async () => {
+      const member = await addMember("Inactive Member", "+251911000101", {
+        status: "inactive",
+      });
+
+      const result = await purchase(member.id);
+
+      expect(result.ok).toBe(true);
+      const [after] = await connection
+        .select({ status: members.status })
+        .from(members)
+        .where(eq(members.id, member.id));
+      expect(after.status).toBe("active");
+    });
+
+    test("refuses a banned member with 403 MEMBER_BANNED and writes nothing", async () => {
+      const member = await addMember("Banned Gym Member", "+251977889900", {
+        status: "banned",
+      });
+
+      const result = await purchase(member.id);
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(403);
+      expect(result.error.code).toBe("MEMBER_BANNED");
+      expect(await membershipsOf(member.id)).toHaveLength(0);
+    });
+
+    test("refuses an archived member with 404 (they return through enrollment)", async () => {
+      const member = await addMember("Archived Member", "+251911000102", {
+        isDeleted: true,
+      });
+
+      const result = await purchase(member.id);
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(404);
+      expect(await membershipsOf(member.id)).toHaveLength(0);
+    });
+
+    test("404 for a member of another gym, and nothing is written", async () => {
+      const [otherGym] = await connection
+        .insert(gyms)
+        .values({ name: "Other Gym", slug: "membership-other-gym" })
+        .returning();
+      const [outsider] = await connection
         .insert(members)
         .values({
-          gymId,
-          name: "Concurrent Member",
-          phoneNumber: "+251911777777",
+          gymId: otherGym.id,
+          name: "Other Gym Member",
+          phoneNumber: "+251911000104",
         })
         .returning();
 
-      // 2. Fire 2 parallel createMembership requests simultaneously
-      const [result1, result2] = await Promise.all([
-        membershipService.createMembership(gymId, {
-          userId: concurrentMember.id,
-          planId: planId,
-        }),
-        membershipService.createMembership(gymId, {
-          userId: concurrentMember.id,
-          planId: planId,
-        }),
-      ]);
+      const result = await purchase(outsider.id);
 
-      expect(result1.ok).toBe(true);
-      expect(result2.ok).toBe(true);
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(404);
+      expect(await membershipsOf(outsider.id)).toHaveLength(0);
+    });
 
-      if (result1.ok && result2.ok) {
-        const end1 = new Date(result1.data.endDate).getTime();
-        const start2 = new Date(result2.data.startDate).getTime();
-        const end2 = new Date(result2.data.endDate).getTime();
-        const start1 = new Date(result1.data.startDate).getTime();
+    test("404 for an archived plan, and nothing is written", async () => {
+      const member = await addMember("Retired Plan Buyer", "+251911000105");
+      const [retiredPlan] = await connection
+        .insert(membershipPlans)
+        .values({
+          gymId,
+          name: "Retired Plan",
+          price: 1000,
+          duration: 30,
+          isDeleted: true,
+        })
+        .returning();
 
-        const datesStackedCorrectly = start2 >= end1 || start1 >= end2;
-        expect(datesStackedCorrectly).toBe(true);
-      }
+      const result = await purchase(member.id, retiredPlan.id);
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(404);
+      expect(await membershipsOf(member.id)).toHaveLength(0);
+    });
+
+    test("404 for an unknown member id", async () => {
+      const result = await purchase("00000000-0000-0000-0000-000000000000");
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(404);
+      expect(result.error.code).toBe("NOT_FOUND");
+    });
+
+    test("404 when the id belongs to a staff user, not a member", async () => {
+      const result = await purchase(staffId);
+
+      expect(result.ok).toBe(false);
+      if (result.ok) return;
+      expect(result.status).toBe(404);
+    });
+
+    test("two purchases at once for the same member stack instead of overlapping", async () => {
+      const member = await addMember("Concurrent Member", "+251911777777");
+
+      const results = await Promise.all([purchase(member.id), purchase(member.id)]);
+
+      const sold = results.map((result) => {
+        if (!result.ok) throw new Error(`purchase failed: ${result.error.code}`);
+        return result.data.membership;
+      });
+      const [first, second] = sold.sort(
+        (a, b) => a.startDate.getTime() - b.startDate.getTime(),
+      );
+      expect(second.startDate.getTime()).toBe(first.endDate.getTime());
     });
   });
 

@@ -4,7 +4,7 @@ import { requiredAuth, requiredRole } from "../middleware/auth.middleware";
 import { validate } from "../middleware/validate.middleware.ts";
 import {
   membershipQuerySchema,
-  createMembershipSchema,
+  purchaseMembershipSchema,
   updateMembershipStatusSchema,
 } from "../schema/membership.schema";
 
@@ -22,8 +22,8 @@ membershipRoute.get("/:id", membershipController.getMembershipById);
 
 membershipRoute.post(
   "/",
-  validate(createMembershipSchema),
-  membershipController.createMembership,
+  validate(purchaseMembershipSchema),
+  membershipController.purchaseMembership,
 );
 
 membershipRoute.patch(

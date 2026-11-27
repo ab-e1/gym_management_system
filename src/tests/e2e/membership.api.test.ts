@@ -1,4 +1,5 @@
 import { test, describe, expect, beforeAll, afterAll } from "bun:test";
+import { eq } from "drizzle-orm";
 import app from "../../app.ts";
 import { connection } from "../../config/connection.ts";
 import {
@@ -170,7 +171,7 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
       const response = await app.request("/api/v1/membership", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: memberId, planId }),
+        body: JSON.stringify({ memberId, planId, paymentData: { paymentMethod: "cash" } }),
       });
 
       expect(response.status).toBe(401);
@@ -186,7 +187,7 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${unauthorizedToken}`,
         },
-        body: JSON.stringify({ userId: memberId, planId }),
+        body: JSON.stringify({ memberId, planId, paymentData: { paymentMethod: "cash" } }),
       });
 
       expect(response.status).toBe(403);
@@ -203,7 +204,7 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
         },
-        body: JSON.stringify({ userId: "invalid-uuid" }),
+        body: JSON.stringify({ memberId: "invalid-uuid" }),
       });
 
       expect(response.status).toBe(400);
@@ -226,7 +227,22 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
   });
 
   describe("Successful Resource Lifecycle (CRUD)", () => {
-    test("POST /api/v1/membership should create active membership successfully (201 CREATED)", async () => {
+    test("POST /api/v1/membership should reject a renewal without payment (400)", async () => {
+      const response = await app.request("/api/v1/membership", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({ memberId, planId }),
+      });
+
+      expect(response.status).toBe(400);
+      const result = (await response.json()) as any;
+      expect(result.error.code).toBe("INPUT_VALIDATION_ERROR");
+    });
+
+    test("POST /api/v1/membership should sell a membership and record its payment (201 CREATED)", async () => {
       const response = await app.request("/api/v1/membership", {
         method: "POST",
         headers: {
@@ -234,19 +250,27 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
           Authorization: `Bearer ${ownerToken}`,
         },
         body: JSON.stringify({
-          userId: memberId,
-          planId: planId,
+          memberId,
+          planId,
+          paymentData: { paymentMethod: "cash" },
         }),
       });
 
       expect(response.status).toBe(201);
       const result = (await response.json()) as any;
       expect(result.ok).toBe(true);
-      expect(result.data.memberId).toBe(memberId);
-      expect(result.data.planId).toBe(planId);
-      expect(result.data.status).toBe("active");
+      expect(result.data.membership.memberId).toBe(memberId);
+      expect(result.data.membership.planId).toBe(planId);
+      expect(result.data.membership.status).toBe("active");
 
-      createdMembershipId = result.data.id;
+      const [payment] = await connection
+        .select()
+        .from(payments)
+        .where(eq(payments.membershipId, result.data.membership.id));
+      expect(payment.amount).toBe(3000);
+      expect(payment.recordedBy).toBe(ownerId);
+
+      createdMembershipId = result.data.membership.id;
     });
 
     test("GET /api/v1/membership should return paginated memberships list (200 OK)", async () => {

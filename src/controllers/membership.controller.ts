@@ -4,11 +4,28 @@ import * as membershipServices from "../services/membership.service.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { isValidUUID } from "../utils/helpers.ts";
 
-export const createMembership = async (c: Context) => {
-  const body = c.get("validData");
+export const purchaseMembership = async (c: Context) => {
+  const { memberId, planId, paymentData } = c.get("validData");
   const gymId = c.get("gymId");
+  const user = c.get("user");
 
-  const result = await membershipServices.createMembership(gymId, body);
+  if (!user) {
+    return failure(
+      c,
+      { code: "UN_AUTHORIZED", message: "User session required" },
+      401,
+    );
+  }
+
+  const staffId = user.id;
+
+  const result = await membershipServices.purchaseMembership(
+    gymId,
+    staffId,
+    memberId,
+    planId,
+    paymentData,
+  );
   if (!result.ok) {
     return failure(c, result.error, result.status);
   }

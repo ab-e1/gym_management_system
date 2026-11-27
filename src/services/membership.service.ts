@@ -143,13 +143,12 @@ export const sellMembership = async (
   return { membership: membership, paymentRecord: result.data };
 };
 
-export const createMembership = async (
+export const purchaseMembership = async (
   gymId: string,
-  data: {
-    userId: string;
-    planId: string;
-    startDate?: Date;
-  },
+  staffId: string,
+  memberId: string,
+  planId: string,
+  paymentData: SalePayment,
 ) => {
   return await connection.transaction(async (tx) => {
     // 1. Validate target member exists in this gym
@@ -158,7 +157,7 @@ export const createMembership = async (
       .from(members)
       .where(
         and(
-          eq(members.id, data.userId),
+          eq(members.id, memberId),
           eq(members.gymId, gymId),
           eq(members.isDeleted, false),
         ),
@@ -179,7 +178,7 @@ export const createMembership = async (
       return {
         ok: false as const,
         error: {
-          code: "FORBIDDEN",
+          code: "MEMBER_BANNED",
           message:
             "User is banned. Contact the owner to resolve the issue before issuing a membership.",
         },
@@ -188,16 +187,7 @@ export const createMembership = async (
     }
 
     // 2. Validate target plan exists in this gym
-    const [targetPlan] = await tx
-      .select()
-      .from(membershipPlans)
-      .where(
-        and(
-          eq(membershipPlans.id, data.planId),
-          eq(membershipPlans.gymId, gymId),
-          eq(membershipPlans.isDeleted, false),
-        ),
-      );
+    const targetPlan = await findActivePlan(tx, gymId, planId);
 
     if (!targetPlan) {
       return {
@@ -210,33 +200,20 @@ export const createMembership = async (
       };
     }
 
-    // 3. Renewal stacking: start after the member's current term, if any
-    const startDate = await resolveMembershipStartDate(
+    const newMembership = await sellMembership(
       tx,
       gymId,
-      data.userId,
-      data.startDate ?? new Date(),
+      staffId,
+      memberId,
+      targetPlan,
+      paymentData,
     );
-    const endDate = calculateMembershipEndDate(startDate, targetPlan.duration);
     if (targetUser.status === "inactive") {
       await tx
         .update(members)
         .set({ status: "active" })
-        .where(and(eq(members.id, data.userId), eq(members.gymId, gymId)));
+        .where(and(eq(members.id, memberId), eq(members.gymId, gymId)));
     }
-
-    const [newMembership] = await tx
-      .insert(memberships)
-      .values({
-        gymId,
-        memberId: data.userId,
-        planId: data.planId,
-        startDate,
-        endDate,
-        status: "active",
-      })
-      .returning();
-
     return {
       ok: true as const,
       data: newMembership,
