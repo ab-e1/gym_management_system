@@ -97,7 +97,7 @@ describe("integration test for the enrollment service", async () => {
         phoneNumber: "+251922334455",
         email: "other@email.com",
       },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
 
     expect(result.ok).toBe(false);
@@ -113,7 +113,6 @@ describe("integration test for the enrollment service", async () => {
       `${planId}`,
       { name: "toloasadjb", phoneNumber: "+251943223344" },
       {
-        amount: 2500,
         paymentMethod: "telebirr",
         referenceCode: "FT2610A87B92",
       },
@@ -147,7 +146,7 @@ describe("integration test for the enrollment service", async () => {
         phoneNumber: "+251911776655",
         email: "tolosa@email.com",
       },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -165,7 +164,7 @@ describe("integration test for the enrollment service", async () => {
         phoneNumber: "+251912996655",
         email: "tolosagonechild@email.com",
       },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -194,7 +193,7 @@ describe("integration test for the enrollment service", async () => {
         name: "Old Member Returning",
         phoneNumber: "+251918273645",
       },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
 
     expect(result.ok).toBe(true);
@@ -235,7 +234,7 @@ describe("integration test for the enrollment service", async () => {
       staffId,
       planId,
       { name: "Archived With Days Left", phoneNumber: "+251917000111" },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
 
     expect(result.ok).toBe(true);
@@ -261,9 +260,9 @@ describe("integration test for the enrollment service", async () => {
           staffId,
           planId,
           { name: "Rolled Back Member", phoneNumber: "+251916000222" },
-          { amount: 2500, paymentMethod: "cash" },
+          { paymentMethod: "cash" },
         ),
-      ).rejects.toThrow("Enrollment payment failed");
+      ).rejects.toThrow("Recording the sale payment failed");
 
       // Nothing from the failed enrollment was saved.
       const [member] = await connection
@@ -292,7 +291,7 @@ describe("integration test for the enrollment service", async () => {
         name: "Banned Member",
         phoneNumber: "+251988776655",
       },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
 
     expect(result.ok).toBe(false);
@@ -323,7 +322,7 @@ describe("integration test for the enrollment service", async () => {
         phoneNumber: "+251977112233",
         email: "tolosa@email.com",
       },
-      { amount: 2500, paymentMethod: "cash" },
+      { paymentMethod: "cash" },
     );
 
     expect(result.ok).toBe(false);

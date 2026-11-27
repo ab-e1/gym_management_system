@@ -11,7 +11,6 @@ describe("enrollmentSchema unit tests", () => {
     },
     paymentData: {
       paymentMethod: "telebirr",
-      amount: 2500,
       referenceCode: "FT2610A87B92",
     },
   };
@@ -23,12 +22,11 @@ describe("enrollmentSchema unit tests", () => {
       expect(result.data.planId).toBe("123e4567-e89b-12d3-a456-426614174000");
       expect(result.data.userData.phoneNumber).toBe("+251911223344");
       expect(result.data.paymentData.paymentMethod).toBe("telebirr");
-      expect(result.data.paymentData.amount).toBe(2500);
       expect(result.data.paymentData.referenceCode).toBe("FT2610A87B92");
     }
   });
 
-  test("should pass with optional fields omitted (email, amount, referenceCode)", () => {
+  test("should pass with optional fields omitted (email, referenceCode)", () => {
     const payload = {
       planId: "123e4567-e89b-12d3-a456-426614174000",
       userData: {
@@ -43,7 +41,6 @@ describe("enrollmentSchema unit tests", () => {
     expect(result.success).toBe(true);
     if (result.success) {
       expect(result.data.userData.email).toBeUndefined();
-      expect(result.data.paymentData.amount).toBeUndefined();
       expect(result.data.paymentData.referenceCode).toBeUndefined();
     }
   });
@@ -111,15 +108,15 @@ describe("enrollmentSchema unit tests", () => {
     expect(result.success).toBe(false);
   });
 
-  test("should fail if paymentData.amount is negative or zero", () => {
+  test("drops an amount sent by the client (the server charges the plan price)", () => {
     const payload = {
       ...validPayload,
-      paymentData: {
-        ...validPayload.paymentData,
-        amount: -100,
-      },
+      paymentData: { ...validPayload.paymentData, amount: 1 },
     };
     const result = enrollmentSchema.safeParse(payload);
-    expect(result.success).toBe(false);
+    expect(result.success).toBe(true);
+    if (result.success) {
+      expect("amount" in result.data.paymentData).toBe(false);
+    }
   });
 });

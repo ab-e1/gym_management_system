@@ -405,7 +405,6 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
           },
           paymentData: {
             paymentMethod: "telebirr",
-            amount: 2500,
             referenceCode: "FT2610A87B92",
           },
         }),
@@ -426,6 +425,25 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
       expect(digitalEnrollmentResult.data.newMembershipPayment.recordedBy).toBe(
         ownerId,
       );
+    });
+
+    test("POST /api/v1/enrollment charges the plan price, ignoring an amount sent by the client", async () => {
+      const response = await app.request("/api/v1/enrollment", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: JSON.stringify({
+          planId,
+          userData: { name: "Price Check Member", phoneNumber: "0966666666" },
+          paymentData: { paymentMethod: "cash", amount: 1 },
+        }),
+      });
+
+      expect(response.status).toBe(201);
+      const body = (await response.json()) as any;
+      expect(body.data.newMembershipPayment.amount).toBe(2500);
     });
   });
 });

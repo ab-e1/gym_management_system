@@ -1,7 +1,22 @@
 import { and, asc, count, desc, eq, gte, lt, or } from "drizzle-orm";
-import { connection, type DbOrTx } from "../config/connection.ts";
-import { membershipPlans, memberships, members } from "../db/schema.ts";
+import {
+  connection,
+  type DbOrTx,
+  type Transaction,
+} from "../config/connection.ts";
+import {
+  membershipPlans,
+  memberships,
+  members,
+  payments,
+} from "../db/schema.ts";
+import { recordPayment } from "./payment.service.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import { type SalePayment } from "../schema/payment.schema.ts";
+
+type MembershipPlan = typeof membershipPlans.$inferSelect;
+type Membership = typeof memberships.$inferSelect;
+type PaymentRecord = typeof payments.$inferSelect;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -30,8 +45,7 @@ export const resolveMembershipStartDate = async (
       ),
     )
     .orderBy(desc(memberships.endDate))
-    .limit(1)
-    .for("update");
+    .limit(1);
 
   if (currentMembership) {
     return currentMembership.endDate;
@@ -43,6 +57,7 @@ export const resolveMembershipStartDate = async (
  * A membership ends at the last millisecond of its final day, so the member
  * keeps access all of that day. "End of day" uses the server's timezone.
  */
+
 export const calculateMembershipEndDate = (
   startDate: Date,
   durationDays: number,
@@ -50,6 +65,82 @@ export const calculateMembershipEndDate = (
   const endDate = new Date(startDate.getTime() + durationDays * DAY_MS);
   endDate.setHours(23, 59, 59, 999);
   return endDate;
+};
+export const findActivePlan = async (
+  db: DbOrTx,
+  gymId: string,
+  planId: string,
+): Promise<MembershipPlan | undefined> => {
+  const [activePlan] = await db
+    .select()
+    .from(membershipPlans)
+    .where(
+      and(
+        eq(membershipPlans.gymId, gymId),
+        eq(membershipPlans.id, planId),
+        eq(membershipPlans.isDeleted, false),
+      ),
+    );
+  if (!activePlan) {
+    return undefined;
+  }
+
+  return activePlan;
+};
+
+export const sellMembership = async (
+  tx: Transaction,
+  gymId: string,
+  staffId: string,
+  memberId: string,
+  plan: MembershipPlan,
+  payment: SalePayment,
+): Promise<{ membership: Membership; paymentRecord: PaymentRecord }> => {
+  //what does sell membership needs to do
+  // it needs to create a memebrship with recordPayments, if one fail teh other should fail this is the only purpose of this \
+  // it shouldn't validate since it will be passed to it after validating there is an existing plan , staff, and memebr so not fialure point i guess
+
+  await tx
+    .select({ id: members.id })
+    .from(members)
+    .where(and(eq(members.id, memberId), eq(members.gymId, gymId)))
+    .for("update"); // locking the member so there is no tow reads happening at the smae time
+
+  const startDate = await resolveMembershipStartDate(
+    tx,
+    gymId,
+    memberId,
+    new Date(),
+  );
+  const endDate = calculateMembershipEndDate(startDate, plan.duration);
+  const [membership] = await tx
+    .insert(memberships)
+    .values({
+      memberId: memberId,
+      gymId: gymId,
+      planId: plan.id,
+      startDate: startDate,
+      endDate: endDate,
+    })
+    .returning();
+
+  const result = await recordPayment(
+    gymId,
+    membership.id,
+    staffId,
+    {
+      amount: plan.price,
+      paymentMethod: payment.paymentMethod,
+      referenceCode: payment.referenceCode,
+    },
+    tx,
+  );
+  if (!result.ok) {
+    throw new Error(
+      `Recording the sale payment failed: ${result.error.code}, message: (${result.error.message})`,
+    );
+  }
+  return { membership: membership, paymentRecord: result.data };
 };
 
 export const createMembership = async (
