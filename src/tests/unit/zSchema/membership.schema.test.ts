@@ -1,6 +1,6 @@
 import { describe, test, expect } from "bun:test";
 import {
-  createMembershipSchema,
+  purchaseMembershipSchema,
   updateMembershipStatusSchema,
   membershipQuerySchema,
 } from "../../../schema/membership.schema.ts";
@@ -9,54 +9,70 @@ describe("membership Zod schema unit tests", () => {
   const validUserUUID = "a0eebc99-9c0b-4ef8-bb6d-6bb9bd380a11";
   const validPlanUUID = "b0eebc99-9c0b-4ef8-bb6d-6bb9bd380a22";
 
-  describe("createMembershipSchema", () => {
-    test("should pass with valid UUIDs for userId and planId", () => {
-      const result = createMembershipSchema.safeParse({
-        userId: validUserUUID,
-        planId: validPlanUUID,
-      });
+  describe("purchaseMembershipSchema", () => {
+    const validPurchase = {
+      memberId: validUserUUID,
+      planId: validPlanUUID,
+      paymentData: { paymentMethod: "cash" },
+    };
+
+    test("should pass with a member, a plan and a payment", () => {
+      const result = purchaseMembershipSchema.safeParse(validPurchase);
       expect(result.success).toBe(true);
     });
 
-    test("should pass with optional valid startDate ISO string", () => {
-      const result = createMembershipSchema.safeParse({
-        userId: validUserUUID,
-        planId: validPlanUUID,
+    test("should drop a client-chosen startDate (the server decides the start)", () => {
+      const result = purchaseMembershipSchema.safeParse({
+        ...validPurchase,
         startDate: "2026-10-01T00:00:00.000Z",
       });
       expect(result.success).toBe(true);
       if (result.success) {
-        expect(result.data.startDate).toBeInstanceOf(Date);
+        expect("startDate" in result.data).toBe(false);
       }
     });
 
-    test("should fail if userId is not a valid UUID", () => {
-      const result = createMembershipSchema.safeParse({
-        userId: "invalid-user-uuid",
+    test("should fail without paymentData (a sale always records its payment)", () => {
+      const result = purchaseMembershipSchema.safeParse({
+        memberId: validUserUUID,
         planId: validPlanUUID,
+      });
+      expect(result.success).toBe(false);
+    });
+
+    test("should fail for an unknown payment method", () => {
+      const result = purchaseMembershipSchema.safeParse({
+        ...validPurchase,
+        paymentData: { paymentMethod: "crypto" },
+      });
+      expect(result.success).toBe(false);
+    });
+
+    test("should fail if memberId is not a valid UUID", () => {
+      const result = purchaseMembershipSchema.safeParse({
+        ...validPurchase,
+        memberId: "invalid-user-uuid",
       });
       expect(result.success).toBe(false);
     });
 
     test("should fail if planId is not a valid UUID", () => {
-      const result = createMembershipSchema.safeParse({
-        userId: validUserUUID,
+      const result = purchaseMembershipSchema.safeParse({
+        ...validPurchase,
         planId: "123456",
       });
       expect(result.success).toBe(false);
     });
 
-    test("should fail if userId is missing", () => {
-      const result = createMembershipSchema.safeParse({
-        planId: validPlanUUID,
-      });
+    test("should fail if memberId is missing", () => {
+      const { memberId: _memberId, ...withoutMember } = validPurchase;
+      const result = purchaseMembershipSchema.safeParse(withoutMember);
       expect(result.success).toBe(false);
     });
 
     test("should fail if planId is missing", () => {
-      const result = createMembershipSchema.safeParse({
-        userId: validUserUUID,
-      });
+      const { planId: _planId, ...withoutPlan } = validPurchase;
+      const result = purchaseMembershipSchema.safeParse(withoutPlan);
       expect(result.success).toBe(false);
     });
   });

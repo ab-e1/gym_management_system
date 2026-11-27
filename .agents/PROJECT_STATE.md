@@ -149,7 +149,7 @@
 | `GET`    | `/api/v1/plans/:id`         | `staff`, `owner`                   | Get plan details by ID                                                          |
 | `PATCH`  | `/api/v1/plans/:id`         | `owner`                            | Update plan details                                                             |
 | `DELETE` | `/api/v1/plans/:id`         | `owner`                            | Soft-delete / delete plan toggle                                                |
-| `POST`   | `/api/v1/membership`        | `staff`, `owner`                   | Create active membership for member with smart renewal stacking                 |
+| `POST`   | `/api/v1/membership`        | `staff`, `owner`                   | Sell a plan to an existing member: membership + payment at plan price, stacked  |
 | `GET`    | `/api/v1/membership`        | `staff`, `owner`                   | List memberships with pagination, status filter & userId filter                 |
 | `GET`    | `/api/v1/membership/:id`    | `staff`, `owner`                   | Get single membership details by ID                                             |
 | `PATCH`  | `/api/v1/membership/:id`    | `staff`, `owner`                   | Update membership status (`active`, `expired`, `cancelled`)                     |

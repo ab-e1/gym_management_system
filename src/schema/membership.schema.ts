@@ -1,9 +1,10 @@
 import { z } from "zod";
+import { salePaymentSchema } from "./payment.schema";
 
-export const createMembershipSchema = z.object({
-  userId: z.string().uuid("userId must be a valid uuid string"),
+export const purchaseMembershipSchema = z.object({
+  memberId: z.string().uuid("userId must be a valid uuid string"),
   planId: z.string().uuid("planId must be a valid uuid string"),
-  startDate: z.coerce.date().optional(),
+  paymentData: salePaymentSchema,
 });
 export const updateMembershipStatusSchema = z.object({
   status: z.enum(["active", "expired", "cancelled"], {
