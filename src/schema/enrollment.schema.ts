@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { phoneSchema, emailSchema } from "./common.schema.ts";
+import { salePaymentSchema } from "./payment.schema.ts";
 
 export const enrollmentSchema = z.object({
   planId: z.string().uuid("Invalid plan ID UUID"),
@@ -8,17 +9,7 @@ export const enrollmentSchema = z.object({
     phoneNumber: phoneSchema,
     email: emailSchema.optional(),
   }),
-  paymentData: z.object({
-    paymentMethod: z.enum(["cash", "telebirr", "bank"], {
-      message: "paymentMethod must be cash, telebirr, or bank",
-    }),
-    amount: z
-      .number()
-      .int()
-      .positive("amount must be a positive integer")
-      .optional(),
-    referenceCode: z.string().trim().min(1).optional(),
-  }),
+  paymentData: salePaymentSchema,
 });
 
 export type EnrollmentInput = z.infer<typeof enrollmentSchema>;

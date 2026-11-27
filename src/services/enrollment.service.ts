@@ -3,46 +3,29 @@
 
 import { connection } from "../config/connection.ts";
 import { eq, and, ne } from "drizzle-orm";
-import { membershipPlans, members, memberships } from "../db/schema.ts";
+import { members } from "../db/schema.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { recordPayment } from "./payment.service.ts";
-import {
-  calculateMembershipEndDate,
-  resolveMembershipStartDate,
-} from "./membership.service.ts";
+import { findActivePlan, sellMembership } from "./membership.service.ts";
+import type { SalePayment } from "../schema/payment.schema.ts";
 
 export const enrollment = async (
   gymId: string,
   staffId: string,
   planId: string,
   userData: { name: string; phoneNumber: string; email?: string },
-  paymentData: {
-    paymentMethod: "cash" | "telebirr" | "bank";
-    amount?: number;
-    referenceCode?: string;
-  },
+  paymentData: SalePayment,
 ) => {
   return await connection.transaction(async (tx) => {
     let duplicateEmail: any;
-    let paymentAmount: number;
     // Already normalized by phoneSchema at the request border.
     const phone = userData.phoneNumber;
-    const [planCheck] = await tx
-      .select()
-      .from(membershipPlans)
-      .where(
-        and(
-          eq(membershipPlans.gymId, gymId),
-          eq(membershipPlans.id, planId),
-          eq(membershipPlans.isDeleted, false),
-        ),
-      );
+    const planCheck = await findActivePlan(tx, gymId, planId);
     if (!planCheck) {
       return {
         ok: false as const,
         error: {
           code: "NOT_FOUND",
-          message: "no active plan id is found with the provided id",
+          message: "no membership plan found with the provided Id",
         },
         status: 404 as ContentfulStatusCode,
       };
@@ -152,53 +135,22 @@ export const enrollment = async (
       memberId = newMember.id;
     }
 
-    if (paymentData.amount) {
-      paymentAmount = paymentData.amount;
-    } else {
-      paymentAmount = planCheck.price;
-    }
-
     // A returning (archived) member may still have paid days left: stack on them.
-    const startDate = await resolveMembershipStartDate(
+    const { membership, paymentRecord } = await sellMembership(
       tx,
       gymId,
-      memberId,
-      new Date(),
-    );
-
-    const [newMembership] = await tx
-      .insert(memberships)
-      .values({
-        gymId: gymId,
-        planId: planId,
-        memberId: memberId,
-        startDate,
-        endDate: calculateMembershipEndDate(startDate, planCheck.duration),
-      })
-      .returning();
-
-    const paymentResult = await recordPayment(
-      gymId,
-      newMembership.id,
       staffId,
-      {
-        paymentMethod: paymentData.paymentMethod,
-        amount: paymentAmount,
-        referenceCode: paymentData.referenceCode,
-      },
-      tx,
+      memberId,
+      planCheck,
+      paymentData,
     );
-
-    if (!paymentResult.ok) {
-      throw new Error(`Enrollment payment failed: ${paymentResult.error.code}`);
-    }
 
     return {
       ok: true as const,
       data: {
         newMember: memberRecord,
-        newMembership,
-        newMembershipPayment: paymentResult.data,
+        newMembership: membership,
+        newMembershipPayment: paymentRecord,
       },
       status: 201 as ContentfulStatusCode,
     };

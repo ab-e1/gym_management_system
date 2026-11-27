@@ -528,4 +528,43 @@ describe("membership service integration tests (TDD)", () => {
       }
     });
   });
+
+  describe("sellMembership", () => {
+    test("two sales at once for an expired member stack instead of overlapping", async () => {
+      const dayMs = 24 * 60 * 60 * 1000;
+      const [expiredMember] = await connection
+        .insert(members)
+        .values({ gymId, name: "Expired Member", phoneNumber: "+251911000099" })
+        .returning();
+      await connection.insert(memberships).values({
+        gymId,
+        memberId: expiredMember.id,
+        planId,
+        startDate: new Date(Date.now() - 40 * dayMs),
+        endDate: new Date(Date.now() - 10 * dayMs),
+      });
+      const [plan] = await connection
+        .select()
+        .from(membershipPlans)
+        .where(eq(membershipPlans.id, planId));
+
+      // No active membership exists, so only the member lock can make the
+      // second sale wait for the first.
+      const sellOnce = () =>
+        connection.transaction((tx) =>
+          membershipService.sellMembership(tx, gymId, staffId, expiredMember.id, plan, {
+            paymentMethod: "cash",
+          }),
+        );
+      const sales = await Promise.all([sellOnce(), sellOnce()]);
+
+      const [first, second] = sales
+        .map((sale) => sale.membership)
+        .sort((a, b) => a.startDate.getTime() - b.startDate.getTime());
+      expect(second.startDate.getTime()).toBe(first.endDate.getTime());
+      for (const sale of sales) {
+        expect(sale.paymentRecord.amount).toBe(plan.price);
+      }
+    });
+  });
 });
