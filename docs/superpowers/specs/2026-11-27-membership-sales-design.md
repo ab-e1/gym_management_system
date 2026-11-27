@@ -54,7 +54,12 @@ reference code in v2).
   so the desk can switch to purchase.
 - Then `sellMembership`.
 
-### `POST /members/:id/purchase`: an existing member buys a plan (by id)
+### `POST /membership`: an existing member buys a plan (by id)
+
+Body: `{ memberId, planId, paymentData }`. Decided during Task 2: the route
+stays `POST /membership` (the planned `POST /members/:id/purchase` was
+dropped); it now requires `paymentData`, so a renewal without payment gets
+400. The service is `purchaseMembership`.
 
 - Not in this gym, or archived: 404 (archived members return through
   enrollment).
@@ -99,14 +104,14 @@ with a reason), and nothing here blocks them.
 
 ### Removed
 
-- The create on `POST /membership` (GET, PATCH and DELETE stay). Its stacking
-  and concurrency tests move to the new paths.
+- The payment-free create behind `POST /membership`: the route now sells
+  through `purchaseMembership`.
 - The omnibar's `UPGRADE` action, until a real upgrade exists.
 
 ## Order of work (one commit each)
 
 1. `sellMembership` with member lock and server price; enrollment uses it.
-2. `POST /members/:id/purchase`; remove the `POST /membership` create.
+2. `POST /membership` becomes a paid purchase (`purchaseMembership`).
 3. Enrollment: 409 `ALREADY_A_MEMBER`, `outcome`, split into small steps.
 4. Idempotency key.
 5. Omnibar: drop `UPGRADE`.
