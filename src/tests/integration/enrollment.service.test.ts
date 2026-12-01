@@ -17,6 +17,7 @@ describe("integration test for the enrollment service", async () => {
   let planId: string;
   let gymId: string;
   let staffId: string;
+  let firstMemberId: string;
   const invalidId = "123e4567-e89b-12d3-a456-426614174000";
 
   beforeAll(async () => {
@@ -54,7 +55,7 @@ describe("integration test for the enrollment service", async () => {
       status: "active",
     });
 
-    await connection
+    const [firstMember] = await connection
       .insert(members)
       .values({
         gymId: gymId,
@@ -63,6 +64,7 @@ describe("integration test for the enrollment service", async () => {
         email: "tolosa@email.com",
       })
       .returning();
+    firstMemberId = firstMember.id;
 
     const [testPlan] = await connection
       .insert(membershipPlans)
@@ -87,7 +89,7 @@ describe("integration test for the enrollment service", async () => {
     await connection.delete(gyms);
   });
 
-  test("the integration test should fail if there is a duplicate number registered", async () => {
+  test("should refuse a current member with 409 ALREADY_A_MEMBER, naming who owns the phone", async () => {
     const result = await enrollment(
       `${gymId}`,
       `${staffId}`,
@@ -102,8 +104,55 @@ describe("integration test for the enrollment service", async () => {
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.error.code).toBe("CONFLICT");
+      expect(result.status).toBe(409);
+      expect(result.error.code).toBe("ALREADY_A_MEMBER");
+      expect(result.error.details).toEqual({
+        memberId: firstMemberId,
+        name: "tolosa's first member",
+      });
     }
+
+    // Nothing was sold to the phone's owner.
+    const sold = await connection
+      .select()
+      .from(memberships)
+      .where(eq(memberships.memberId, firstMemberId));
+    expect(sold).toHaveLength(0);
+  });
+
+  test("should refuse a member whose membership expired: they renew through purchase", async () => {
+    const [lapsed] = await connection
+      .insert(members)
+      .values({ gymId, name: "Lapsed Member", phoneNumber: "+251915000333" })
+      .returning();
+    const lastMonth = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000);
+    await connection.insert(memberships).values({
+      gymId,
+      memberId: lapsed.id,
+      planId,
+      startDate: lastMonth,
+      endDate: new Date(Date.now() - 24 * 60 * 60 * 1000),
+      status: "expired",
+    });
+
+    const result = await enrollment(
+      gymId,
+      staffId,
+      planId,
+      { name: "Lapsed Member", phoneNumber: "+251915000333" },
+      { paymentMethod: "cash" },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("ALREADY_A_MEMBER");
+      expect(result.error.details?.memberId).toBe(lapsed.id);
+    }
+    const sold = await connection
+      .select()
+      .from(memberships)
+      .where(eq(memberships.memberId, lapsed.id));
+    expect(sold).toHaveLength(1);
   });
 
   test("test should create a member, membership, and payment if there is no duplicate", async () => {
@@ -120,19 +169,20 @@ describe("integration test for the enrollment service", async () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.data.newMember.phoneNumber).toBe("+251943223344");
-      expect(result.data.newMembership.planId).toBe(planId);
-      expect(result.data.newMembership.status).toBe("active");
-      const endDateObj = new Date(result.data.newMembership.endDate);
+      expect(result.data.outcome).toBe("new");
+      expect(result.data.member.phoneNumber).toBe("+251943223344");
+      expect(result.data.membership.planId).toBe(planId);
+      expect(result.data.membership.status).toBe("active");
+      const endDateObj = new Date(result.data.membership.endDate);
       expect(endDateObj.getHours()).toBe(23);
       expect(endDateObj.getMinutes()).toBe(59);
       expect(endDateObj.getSeconds()).toBe(59);
-      expect(result.data.newMembershipPayment.amount).toBe(2500);
-      expect(result.data.newMembershipPayment.paymentMethod).toBe("telebirr");
-      expect(result.data.newMembershipPayment.referenceCode).toBe(
+      expect(result.data.payment.amount).toBe(2500);
+      expect(result.data.payment.paymentMethod).toBe("telebirr");
+      expect(result.data.payment.referenceCode).toBe(
         "FT2610A87B92",
       );
-      expect(result.data.newMembershipPayment.recordedBy).toBe(staffId);
+      expect(result.data.payment.recordedBy).toBe(staffId);
     }
   });
 
@@ -170,6 +220,13 @@ describe("integration test for the enrollment service", async () => {
     if (!result.ok) {
       expect(result?.error.code).toBe("NOT_FOUND");
     }
+
+    // The plan is checked before the member is written, so nobody is left behind.
+    const [member] = await connection
+      .select()
+      .from(members)
+      .where(eq(members.phoneNumber, "+251912996655"));
+    expect(member).toBeUndefined();
   });
 
   test("test should resurrect soft-deleted member and create membership + payment", async () => {
@@ -198,12 +255,16 @@ describe("integration test for the enrollment service", async () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(result.data.newMember.id).toBe(softDeleted.id);
-      expect(result.data.newMember.isDeleted).toBe(false);
-      expect(result.data.newMember.status).toBe("active");
-      expect(result.data.newMembership.memberId).toBe(softDeleted.id);
-      expect(result.data.newMembership.status).toBe("active");
-      expect(result.data.newMembershipPayment.amount).toBe(2500);
+      expect(result.data.outcome).toBe("returned");
+      expect(result.data.member.id).toBe(softDeleted.id);
+      expect(result.data.member.isDeleted).toBe(false);
+      expect(result.data.member.status).toBe("active");
+      // The typed name replaces the old one; no email typed keeps the old email.
+      expect(result.data.member.name).toBe("Old Member Returning");
+      expect(result.data.member.email).toBe("old.archived@gym.et");
+      expect(result.data.membership.memberId).toBe(softDeleted.id);
+      expect(result.data.membership.status).toBe("active");
+      expect(result.data.payment.amount).toBe(2500);
     }
   });
 
@@ -239,7 +300,7 @@ describe("integration test for the enrollment service", async () => {
 
     expect(result.ok).toBe(true);
     if (result.ok) {
-      expect(new Date(result.data.newMembership.startDate).getTime()).toBe(
+      expect(new Date(result.data.membership.startDate).getTime()).toBe(
         paidUntil.getTime(),
       );
     }
@@ -247,7 +308,10 @@ describe("integration test for the enrollment service", async () => {
 
   test("should roll back the member and membership if recording the payment fails", async () => {
     // recordPayment can't fail in real use, so force it to.
-    const paymentSpy = spyOn(paymentModule, "recordPayment").mockResolvedValueOnce({
+    const paymentSpy = spyOn(
+      paymentModule,
+      "recordPayment",
+    ).mockResolvedValueOnce({
       ok: false as const,
       error: { code: "NOT_FOUND", message: "forced failure" },
       status: 404,
@@ -275,7 +339,7 @@ describe("integration test for the enrollment service", async () => {
     }
   });
 
-  test("test should fail with 403 FORBIDDEN if the member attempting enrollment is banned", async () => {
+  test("test should fail with 403 MEMBER_BANNED if the member attempting enrollment is banned", async () => {
     await connection.insert(members).values({
       gymId,
       name: "Banned Member Trying Enrollment",
@@ -297,7 +361,64 @@ describe("integration test for the enrollment service", async () => {
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.status).toBe(403);
-      expect(result.error.code).toBe("FORBIDDEN");
+      expect(result.error.code).toBe("MEMBER_BANNED");
+    }
+  });
+
+  test("should refuse a banned member even when archived", async () => {
+    await connection.insert(members).values({
+      gymId,
+      name: "Banned And Archived",
+      phoneNumber: "+251914000444",
+      status: "banned",
+      isDeleted: true,
+    });
+
+    const result = await enrollment(
+      gymId,
+      staffId,
+      planId,
+      { name: "Banned And Archived", phoneNumber: "+251914000444" },
+      { paymentMethod: "cash" },
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.code).toBe("MEMBER_BANNED");
+    }
+    const [stillBanned] = await connection
+      .select()
+      .from(members)
+      .where(eq(members.phoneNumber, "+251914000444"));
+    expect(stillBanned.status).toBe("banned");
+    expect(stillBanned.isDeleted).toBe(true);
+  });
+
+  test("should let a returning member keep their own email", async () => {
+    await connection.insert(members).values({
+      gymId,
+      name: "Returning With Own Email",
+      phoneNumber: "+251913000555",
+      email: "own.email@gym.et",
+      isDeleted: true,
+    });
+
+    const result = await enrollment(
+      gymId,
+      staffId,
+      planId,
+      {
+        name: "Returning With Own Email",
+        phoneNumber: "+251913000555",
+        email: "own.email@gym.et",
+      },
+      { paymentMethod: "cash" },
+    );
+
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.data.outcome).toBe("returned");
+      expect(result.data.member.email).toBe("own.email@gym.et");
     }
   });
 
