@@ -4,6 +4,7 @@
 
 > [!IMPORTANT]
 > **CURRENT PROJECT STATUS (TL;DR FOR AGENTS)**:
+>
 > - **Foundation**: Multi-Tenant SaaS core is **100% operational** with 452 passing tests across 27 suites (`OTP_HMAC_SECRET=test-otp-secret bun test --parallel=1`) and 0 type errors across all 71 files (`bun check`).
 > - **Live Modules**: Phone OTP Authentication (`sendOtp`/`verifyOtp`), Members CRM, Staff Workplace Badges & RBAC, Membership Plans, Subscriptions & Renewal Stacking with `.for("update")`, Fast Transactional Enrollment, and Omnibar Fast Search.
 > - **Immediate Next Focus**: Choosing between:
@@ -154,7 +155,7 @@
 | `GET`    | `/api/v1/membership/:id`    | `staff`, `owner`                   | Get single membership details by ID                                             |
 | `PATCH`  | `/api/v1/membership/:id`    | `staff`, `owner`                   | Update membership status (`active`, `expired`, `cancelled`)                     |
 | `DELETE` | `/api/v1/membership/:id`    | `staff`, `owner`                   | Soft-delete / recover membership toggle                                         |
-| `POST`   | `/api/v1/enrollment`        | `staff`, `owner`                   | Fast atomic enrollment (user + membership + payment in 1 transaction)           |
+| `POST`   | `/api/v1/enrollment`        | `staff`, `owner`                   | Enroll by phone: new or archived person → member + membership + payment in 1 transaction; current member → 409 `ALREADY_A_MEMBER`; banned → 403 `MEMBER_BANNED` |
 | `GET`    | `/api/v1/search/omnibar`    | `owner`, `admin`, `staff`, `coach` | Omnibar search: fast phone exact match or candidate name/partial disambiguation |
 | `GET`    | `/api/v1/search`            | `owner`, `admin`, `staff`, `coach` | Alias route for Omnibar search with `?query=...&limit=...`                      |
 
@@ -313,6 +314,7 @@ Run with: `OTP_HMAC_SECRET=test-otp-secret bun test --parallel=1`
 ## 9. Multi-Tenant Roadmap (Phase 2 Status & Upcoming)
 
 ### Completed Foundation (100% Built & Tested)
+
 1. **Tenant Schema Isolation**: ✅ **100% COMPLETE** (`gyms`, `gymStaff` badges, `members` CRM, composite unique constraints).
 2. **Phone OTP Auth & Session Lifecycle**: ✅ **100% COMPLETE** (HMAC-SHA256, sliding-window rate limits, AfroMessage REST client, Better Auth Bearer token handoff, 73 integration/E2E tests).
 3. **Memberships & Subscriptions Module**: ✅ **100% COMPLETE** (`POST /api/v1/membership`, renewal stacking with `.for("update")`, dynamic computed expiration `endDate < NOW()`, status patch, soft delete toggle, 27 tests).
@@ -321,6 +323,7 @@ Run with: `OTP_HMAC_SECRET=test-otp-secret bun test --parallel=1`
 6. **Strict Type Safety (`bun check`)**: ✅ **100% COMPLETE** (0 errors across 71 files, typed response envelopes `TestResponse<T>`, explicit service contracts).
 
 ### Upcoming Functional Milestones (Next Priorities)
+
 1. **Retention & Expiration Notification Engine**:
    - Automated background cron job identifying memberships expiring in N days or newly expired.
    - Telegram bot integration (and SMS fallback) sending expiration warnings and renew prompts directly to members.

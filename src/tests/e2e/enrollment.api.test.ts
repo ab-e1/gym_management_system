@@ -296,7 +296,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
       expect(planNotFoundError.error.code).toBe("NOT_FOUND");
     });
 
-    test("POST /api/v1/enrollment should return 409 CONFLICT if phoneNumber belongs to an existing member", async () => {
+    test("POST /api/v1/enrollment should return 409 ALREADY_A_MEMBER with the owner's name if phoneNumber belongs to an existing member", async () => {
       const response = await app.request("/api/v1/enrollment", {
         method: "POST",
         headers: {
@@ -316,7 +316,10 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
       expect(response.status).toBe(409);
       const phoneConflictError = (await response.json()) as any;
       expect(phoneConflictError.ok).toBe(false);
-      expect(phoneConflictError.error.code).toBe("CONFLICT");
+      expect(phoneConflictError.error.code).toBe("ALREADY_A_MEMBER");
+      // The desk sees whose phone it is, and can switch to renewing them.
+      expect(phoneConflictError.error.details.name).toBe("Existing Member");
+      expect(phoneConflictError.error.details.memberId).toBeString();
     });
 
     test("POST /api/v1/enrollment should treat emails that differ only in case as the same email", async () => {
@@ -337,7 +340,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
       const first = await enroll("0911777001", "Case.Test@Gmail.com");
       expect(first.status).toBe(201);
       const firstBody = (await first.json()) as any;
-      expect(firstBody.data.newMember.email).toBe("case.test@gmail.com");
+      expect(firstBody.data.member.email).toBe("case.test@gmail.com");
 
       const second = await enroll("0911777002", "case.test@gmail.com");
       expect(second.status).toBe(409);
@@ -368,24 +371,24 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
       expect(response.status).toBe(201);
       const cashEnrollmentResult = (await response.json()) as any;
       expect(cashEnrollmentResult.ok).toBe(true);
-      expect(cashEnrollmentResult.data.newMember).toBeDefined();
-      expect(cashEnrollmentResult.data.newMember.name).toBe(
+      expect(cashEnrollmentResult.data.member).toBeDefined();
+      expect(cashEnrollmentResult.data.member.name).toBe(
         "Dawit Walk-In Member",
       );
-      expect(cashEnrollmentResult.data.newMember.phoneNumber).toBe(
+      expect(cashEnrollmentResult.data.member.phoneNumber).toBe(
         "+251944444444",
       );
 
-      expect(cashEnrollmentResult.data.newMembership).toBeDefined();
-      expect(cashEnrollmentResult.data.newMembership.planId).toBe(planId);
-      expect(cashEnrollmentResult.data.newMembership.status).toBe("active");
+      expect(cashEnrollmentResult.data.membership).toBeDefined();
+      expect(cashEnrollmentResult.data.membership.planId).toBe(planId);
+      expect(cashEnrollmentResult.data.membership.status).toBe("active");
 
-      expect(cashEnrollmentResult.data.newMembershipPayment).toBeDefined();
-      expect(cashEnrollmentResult.data.newMembershipPayment.amount).toBe(2500); // Auto-filled from plan price!
-      expect(cashEnrollmentResult.data.newMembershipPayment.paymentMethod).toBe(
+      expect(cashEnrollmentResult.data.payment).toBeDefined();
+      expect(cashEnrollmentResult.data.payment.amount).toBe(2500); // Auto-filled from plan price!
+      expect(cashEnrollmentResult.data.payment.paymentMethod).toBe(
         "cash",
       );
-      expect(cashEnrollmentResult.data.newMembershipPayment.recordedBy).toBe(
+      expect(cashEnrollmentResult.data.payment.recordedBy).toBe(
         staffId,
       );
     });
@@ -413,16 +416,16 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
       expect(response.status).toBe(201);
       const digitalEnrollmentResult = (await response.json()) as any;
       expect(digitalEnrollmentResult.ok).toBe(true);
-      expect(digitalEnrollmentResult.data.newMember.phoneNumber).toBe(
+      expect(digitalEnrollmentResult.data.member.phoneNumber).toBe(
         "+251955555555",
       );
       expect(
-        digitalEnrollmentResult.data.newMembershipPayment.paymentMethod,
+        digitalEnrollmentResult.data.payment.paymentMethod,
       ).toBe("telebirr");
       expect(
-        digitalEnrollmentResult.data.newMembershipPayment.referenceCode,
+        digitalEnrollmentResult.data.payment.referenceCode,
       ).toBe("FT2610A87B92");
-      expect(digitalEnrollmentResult.data.newMembershipPayment.recordedBy).toBe(
+      expect(digitalEnrollmentResult.data.payment.recordedBy).toBe(
         ownerId,
       );
     });
@@ -443,7 +446,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
 
       expect(response.status).toBe(201);
       const body = (await response.json()) as any;
-      expect(body.data.newMembershipPayment.amount).toBe(2500);
+      expect(body.data.payment.amount).toBe(2500);
     });
   });
 });
