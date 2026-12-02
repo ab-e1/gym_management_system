@@ -2,7 +2,13 @@ import { connection, type Transaction } from "../config/connection.ts";
 import { eq, and, ne } from "drizzle-orm";
 import { members } from "../db/schema.ts";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
-import { findActivePlan, sellMembership } from "./membership.service.ts";
+import {
+  findActivePlan,
+  findSaleByIdempotencyKey,
+  replaySale,
+  sellMembership,
+  type SaleResult,
+} from "./membership.service.ts";
 import type { SalePayment } from "../schema/payment.schema.ts";
 import type { EnrollmentInput } from "../schema/enrollment.schema.ts";
 
@@ -133,8 +139,19 @@ export const enrollment = async (
   planId: string,
   userData: EnrollmentInput["userData"],
   paymentData: SalePayment,
+  idempotencyKey: string,
 ) => {
   return await connection.transaction(async (tx) => {
+    // A retry finds the sale its lost first attempt made. Two attempts at the
+    // same moment are stopped by the unique index on (gym_id, idempotency_key).
+    const previous = await findSaleByIdempotencyKey(tx, gymId, idempotencyKey);
+    if (previous) {
+      return replaySale(
+        previous,
+        previous.member.phoneNumber === userData.phoneNumber,
+      );
+    }
+
     const plan = await findActivePlan(tx, gymId, planId);
     if (!plan) {
       return {
@@ -158,17 +175,15 @@ export const enrollment = async (
       enrollee.member.id,
       plan,
       paymentData,
+      idempotencyKey,
     );
 
-    return {
-      ok: true as const,
-      data: {
-        outcome: enrollee.outcome,
-        member: enrollee.member,
-        membership,
-        payment: paymentRecord,
-      },
-      status: 201 as ContentfulStatusCode,
+    const data: SaleResult = {
+      outcome: enrollee.outcome,
+      member: enrollee.member,
+      membership,
+      payment: paymentRecord,
     };
+    return { ok: true as const, data, status: 201 as ContentfulStatusCode };
   });
 };

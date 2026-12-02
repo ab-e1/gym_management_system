@@ -97,6 +97,7 @@ describe("membership service integration tests (TDD)", () => {
     const purchase = (
       targetMemberId: string,
       targetPlanId: string = planId,
+      idempotencyKey: string = crypto.randomUUID(),
     ) =>
       membershipService.purchaseMembership(
         gymId,
@@ -104,6 +105,7 @@ describe("membership service integration tests (TDD)", () => {
         targetMemberId,
         targetPlanId,
         { paymentMethod: "cash" },
+        idempotencyKey,
       );
     const addMember = async (
       name: string,
@@ -195,6 +197,11 @@ describe("membership service integration tests (TDD)", () => {
       const result = await purchase(member.id);
 
       expect(result.ok).toBe(true);
+      if (result.ok) {
+        // The response carries the member as they are after the sale.
+        expect(result.data.outcome).toBe("renewed");
+        expect(result.data.member.status).toBe("active");
+      }
       const [after] = await connection
         .select({ status: members.status })
         .from(members)
@@ -303,11 +310,88 @@ describe("membership service integration tests (TDD)", () => {
       );
       expect(second.startDate.getTime()).toBe(first.endDate.getTime());
     });
+
+    describe("Idempotency-Key", () => {
+      const paymentsWithKey = (key: string) =>
+        connection
+          .select()
+          .from(payments)
+          .where(eq(payments.idempotencyKey, key));
+
+      test("the same key twice sells once and returns the first sale", async () => {
+        const member = await addMember("Retried Purchase", "+251911000201");
+        const key = crypto.randomUUID();
+
+        const first = await purchase(member.id, planId, key);
+        const retry = await purchase(member.id, planId, key);
+
+        expect(first.ok && retry.ok).toBe(true);
+        if (!first.ok || !retry.ok) return;
+        expect(first.status).toBe(201);
+        expect(retry.status).toBe(200);
+        expect(retry.data.outcome).toBe("already_recorded");
+        expect(retry.data.payment.id).toBe(first.data.payment.id);
+        expect(retry.data.membership.id).toBe(first.data.membership.id);
+        expect(await membershipsOf(member.id)).toHaveLength(1);
+        expect(await paymentsWithKey(key)).toHaveLength(1);
+      });
+
+      test("two calls at once with the same key sell once", async () => {
+        const member = await addMember("Double Click", "+251911000202");
+        const key = crypto.randomUUID();
+
+        const results = await Promise.all([
+          purchase(member.id, planId, key),
+          purchase(member.id, planId, key),
+        ]);
+
+        const statuses = results.map((r) => r.status).sort();
+        expect(statuses).toEqual([200, 201]);
+        expect(await membershipsOf(member.id)).toHaveLength(1);
+      });
+
+      test("the same key for a different member is refused, without their sale", async () => {
+        const first = await addMember("Key Owner", "+251911000203");
+        const other = await addMember("Key Reuser", "+251911000204");
+        const key = crypto.randomUUID();
+        await purchase(first.id, planId, key);
+
+        const result = await purchase(other.id, planId, key);
+
+        expect(result.ok).toBe(false);
+        if (result.ok) return;
+        expect(result.status).toBe(409);
+        expect(result.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
+        expect(JSON.stringify(result.error)).not.toContain(first.id);
+        expect(await membershipsOf(other.id)).toHaveLength(0);
+      });
+
+      test("one key used for two members at the same moment sells once", async () => {
+        // Different members take different locks, so only the unique index on
+        // (gym_id, idempotency_key) can stop the second sale.
+        const a = await addMember("Race A", "+251911000205");
+        const b = await addMember("Race B", "+251911000206");
+        const key = crypto.randomUUID();
+
+        const settled = await Promise.allSettled([
+          purchase(a.id, planId, key),
+          purchase(b.id, planId, key),
+        ]);
+
+        const sold = settled.filter(
+          (r) => r.status === "fulfilled" && r.value.ok && r.value.status === 201,
+        );
+        expect(sold).toHaveLength(1);
+        expect(await paymentsWithKey(key)).toHaveLength(1);
+      });
+    });
   });
 
   describe("getAllMemberships", () => {
     test("should return paginated memberships joined with member and plan details in desc createdAt order", async () => {
-      const result = await membershipService.getAllMemberships(gymId, 1, 10);
+      // One page large enough for every membership this file creates, so the
+      // member we look for is never pushed to page 2 by earlier tests.
+      const result = await membershipService.getAllMemberships(gymId, 1, 100);
 
       expect(result.ok).toBe(true);
       if (result.ok) {
@@ -600,9 +684,17 @@ describe("membership service integration tests (TDD)", () => {
       // second sale wait for the first.
       const sellOnce = () =>
         connection.transaction((tx) =>
-          membershipService.sellMembership(tx, gymId, staffId, expiredMember.id, plan, {
-            paymentMethod: "cash",
-          }),
+          membershipService.sellMembership(
+            tx,
+            gymId,
+            staffId,
+            expiredMember.id,
+            plan,
+            {
+              paymentMethod: "cash",
+            },
+            crypto.randomUUID(),
+          ),
         );
       const sales = await Promise.all([sellOnce(), sellOnce()]);
 

@@ -150,12 +150,12 @@
 | `GET`    | `/api/v1/plans/:id`         | `staff`, `owner`                   | Get plan details by ID                                                          |
 | `PATCH`  | `/api/v1/plans/:id`         | `owner`                            | Update plan details                                                             |
 | `DELETE` | `/api/v1/plans/:id`         | `owner`                            | Soft-delete / delete plan toggle                                                |
-| `POST`   | `/api/v1/membership`        | `staff`, `owner`                   | Sell a plan to an existing member: membership + payment at plan price, stacked  |
+| `POST`   | `/api/v1/membership`        | `staff`, `owner`                   | Sell a plan to an existing member: membership + payment at plan price, stacked. Requires an `Idempotency-Key` header (UUID): a retry returns the first sale (200, `already_recorded`); the key reused for another member → 409 `IDEMPOTENCY_KEY_REUSED` |
 | `GET`    | `/api/v1/membership`        | `staff`, `owner`                   | List memberships with pagination, status filter & userId filter                 |
 | `GET`    | `/api/v1/membership/:id`    | `staff`, `owner`                   | Get single membership details by ID                                             |
 | `PATCH`  | `/api/v1/membership/:id`    | `staff`, `owner`                   | Update membership status (`active`, `expired`, `cancelled`)                     |
 | `DELETE` | `/api/v1/membership/:id`    | `staff`, `owner`                   | Soft-delete / recover membership toggle                                         |
-| `POST`   | `/api/v1/enrollment`        | `staff`, `owner`                   | Enroll by phone: new or archived person → member + membership + payment in 1 transaction; current member → 409 `ALREADY_A_MEMBER`; banned → 403 `MEMBER_BANNED` |
+| `POST`   | `/api/v1/enrollment`        | `staff`, `owner`                   | Enroll by phone: new or archived person → member + membership + payment in 1 transaction; current member → 409 `ALREADY_A_MEMBER`; banned → 403 `MEMBER_BANNED`. Requires an `Idempotency-Key` header, same rules as `POST /membership` |
 | `GET`    | `/api/v1/search/omnibar`    | `owner`, `admin`, `staff`, `coach` | Omnibar search: fast phone exact match or candidate name/partial disambiguation |
 | `GET`    | `/api/v1/search`            | `owner`, `admin`, `staff`, `coach` | Alias route for Omnibar search with `?query=...&limit=...`                      |
 
@@ -323,6 +323,9 @@ Run with: `OTP_HMAC_SECRET=test-otp-secret bun test --parallel=1`
 6. **Strict Type Safety (`bun check`)**: ✅ **100% COMPLETE** (0 errors across 71 files, typed response envelopes `TestResponse<T>`, explicit service contracts).
 
 ### Upcoming Functional Milestones (Next Priorities)
+
+> [!IMPORTANT]
+> **Switch from `drizzle-kit push` to generated migrations before the first real gym's data goes into any database.** Until then `push` is fine (the baseline is generated from the schema at switch time, so nothing is lost by waiting). After that point the switch means baselining a database you cannot lose.
 
 1. **Retention & Expiration Notification Engine**:
    - Automated background cron job identifying memberships expiring in N days or newly expired.

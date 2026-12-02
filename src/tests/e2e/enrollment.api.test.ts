@@ -1,4 +1,5 @@
 import { test, describe, expect, beforeAll, afterAll } from "bun:test";
+import { eq } from "drizzle-orm";
 import app from "../../app.ts";
 import { connection } from "../../config/connection.ts";
 import {
@@ -183,6 +184,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${unauthorizedToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,
@@ -198,12 +200,64 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
   });
 
   describe("Validation Errors", () => {
+    const enrollWithKey = (headers: Record<string, string>, phoneNumber: string) =>
+      app.request("/api/v1/enrollment", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${staffToken}`,
+          ...headers,
+        },
+        body: JSON.stringify({
+          planId,
+          userData: { name: "Key Check", phoneNumber },
+          paymentData: { paymentMethod: "cash" },
+        }),
+      });
+
+    test("POST /api/v1/enrollment should return 400 without an Idempotency-Key header, and create nobody", async () => {
+      const response = await enrollWithKey({}, "+251912000701");
+
+      expect(response.status).toBe(400);
+      const body = (await response.json()) as any;
+      expect(body.error.code).toBe("INPUT_VALIDATION_ERROR");
+      const [created] = await connection
+        .select()
+        .from(members)
+        .where(eq(members.phoneNumber, "+251912000701"));
+      expect(created).toBeUndefined();
+    });
+
+    test("POST /api/v1/enrollment should return 400 when the Idempotency-Key is not a UUID", async () => {
+      const response = await enrollWithKey(
+        { "Idempotency-Key": "click-1" },
+        "+251912000702",
+      );
+
+      expect(response.status).toBe(400);
+    });
+
+    test("POST /api/v1/enrollment retried with the same Idempotency-Key returns the first sale (200)", async () => {
+      const headers = { "Idempotency-Key": crypto.randomUUID() };
+
+      const first = await enrollWithKey(headers, "+251912000703");
+      const retry = await enrollWithKey(headers, "+251912000703");
+
+      expect(first.status).toBe(201);
+      expect(retry.status).toBe(200);
+      const firstBody = (await first.json()) as any;
+      const retryBody = (await retry.json()) as any;
+      expect(retryBody.data.outcome).toBe("already_recorded");
+      expect(retryBody.data.payment.id).toBe(firstBody.data.payment.id);
+    });
+
     test("POST /api/v1/enrollment should return 400 if body is empty", async () => {
       const response = await app.request("/api/v1/enrollment", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({}),
       });
@@ -220,6 +274,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId: "not-a-valid-uuid",
@@ -240,6 +295,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,
@@ -260,6 +316,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,
@@ -282,6 +339,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId: "00000000-0000-0000-0000-000000000000",
@@ -302,6 +360,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,
@@ -329,6 +388,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
           headers: {
             "Content-Type": "application/json",
             Authorization: `Bearer ${staffToken}`,
+            "Idempotency-Key": crypto.randomUUID(),
           },
           body: JSON.stringify({
             planId,
@@ -354,6 +414,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,
@@ -399,6 +460,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${ownerToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,
@@ -436,6 +498,7 @@ describe("Enrollment API E2E Tests (/api/v1/enrollment)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${ownerToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           planId,

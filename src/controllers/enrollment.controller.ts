@@ -15,14 +15,16 @@ export const enrollMember = async (c: Context) => {
   }
 
   const staffId = user.id;
-  const body = c.get("validData");
+  const { planId, userData, paymentData } = c.get("validData");
+  const idempotencyKey = c.get("idempotencyKey");
 
   const result = await enrollment(
     gymId,
     staffId,
-    body.planId,
-    body.userData,
-    body.paymentData,
+    planId,
+    userData,
+    paymentData,
+    idempotencyKey,
   );
 
   if (!result.ok) {

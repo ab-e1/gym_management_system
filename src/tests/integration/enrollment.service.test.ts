@@ -100,15 +100,15 @@ describe("integration test for the enrollment service", async () => {
         email: "other@email.com",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.status).toBe(409);
       expect(result.error.code).toBe("ALREADY_A_MEMBER");
-      expect(result.error.details).toEqual({
-        memberId: firstMemberId,
-        name: "tolosa's first member",
+      expect(result.error).toMatchObject({
+        details: { memberId: firstMemberId, name: "tolosa's first member" },
       });
     }
 
@@ -141,12 +141,13 @@ describe("integration test for the enrollment service", async () => {
       planId,
       { name: "Lapsed Member", phoneNumber: "+251915000333" },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(false);
     if (!result.ok) {
       expect(result.error.code).toBe("ALREADY_A_MEMBER");
-      expect(result.error.details?.memberId).toBe(lapsed.id);
+      expect(result.error).toMatchObject({ details: { memberId: lapsed.id } });
     }
     const sold = await connection
       .select()
@@ -165,6 +166,7 @@ describe("integration test for the enrollment service", async () => {
         paymentMethod: "telebirr",
         referenceCode: "FT2610A87B92",
       },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(true);
@@ -197,6 +199,7 @@ describe("integration test for the enrollment service", async () => {
         email: "tolosa@email.com",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -215,6 +218,7 @@ describe("integration test for the enrollment service", async () => {
         email: "tolosagonechild@email.com",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
@@ -251,6 +255,7 @@ describe("integration test for the enrollment service", async () => {
         phoneNumber: "+251918273645",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(true);
@@ -296,6 +301,7 @@ describe("integration test for the enrollment service", async () => {
       planId,
       { name: "Archived With Days Left", phoneNumber: "+251917000111" },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(true);
@@ -325,6 +331,7 @@ describe("integration test for the enrollment service", async () => {
           planId,
           { name: "Rolled Back Member", phoneNumber: "+251916000222" },
           { paymentMethod: "cash" },
+          crypto.randomUUID(),
         ),
       ).rejects.toThrow("Recording the sale payment failed");
 
@@ -356,6 +363,7 @@ describe("integration test for the enrollment service", async () => {
         phoneNumber: "+251988776655",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(false);
@@ -380,6 +388,7 @@ describe("integration test for the enrollment service", async () => {
       planId,
       { name: "Banned And Archived", phoneNumber: "+251914000444" },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(false);
@@ -413,6 +422,7 @@ describe("integration test for the enrollment service", async () => {
         email: "own.email@gym.et",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(true);
@@ -444,6 +454,7 @@ describe("integration test for the enrollment service", async () => {
         email: "tolosa@email.com",
       },
       { paymentMethod: "cash" },
+      crypto.randomUUID(),
     );
 
     expect(result.ok).toBe(false);
@@ -454,5 +465,67 @@ describe("integration test for the enrollment service", async () => {
         "email is already in use by another person",
       );
     }
+  });
+
+  test("a retried enrollment returns the first sale instead of ALREADY_A_MEMBER", async () => {
+    const key = crypto.randomUUID();
+    const enroll = () =>
+      enrollment(
+        gymId,
+        staffId,
+        planId,
+        { name: "Lost Response", phoneNumber: "+251912000601" },
+        { paymentMethod: "cash" },
+        key,
+      );
+
+    const first = await enroll();
+    // The response was lost; the desk sends the same request again.
+    const retry = await enroll();
+
+    expect(first.ok && retry.ok).toBe(true);
+    if (!first.ok || !retry.ok) return;
+    expect(first.status).toBe(201);
+    expect(retry.status).toBe(200);
+    expect(retry.data.outcome).toBe("already_recorded");
+    expect(retry.data.member.id).toBe(first.data.member.id);
+    expect(retry.data.payment.id).toBe(first.data.payment.id);
+    const sold = await connection
+      .select()
+      .from(memberships)
+      .where(eq(memberships.memberId, first.data.member.id));
+    expect(sold).toHaveLength(1);
+  });
+
+  test("a key already used for another phone is refused, and nobody is created", async () => {
+    const key = crypto.randomUUID();
+    await enrollment(
+      gymId,
+      staffId,
+      planId,
+      { name: "First Key User", phoneNumber: "+251912000602" },
+      { paymentMethod: "cash" },
+      key,
+    );
+
+    const result = await enrollment(
+      gymId,
+      staffId,
+      planId,
+      { name: "Second Key User", phoneNumber: "+251912000603" },
+      { paymentMethod: "cash" },
+      key,
+    );
+
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.status).toBe(409);
+      expect(result.error.code).toBe("IDEMPOTENCY_KEY_REUSED");
+    }
+    const [created] = await connection
+      .select()
+      .from(members)
+      .where(eq(members.phoneNumber, "+251912000603"));
+    expect(created).toBeUndefined();
   });
 });
