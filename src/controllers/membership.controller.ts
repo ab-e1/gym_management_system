@@ -6,6 +6,7 @@ import { isValidUUID } from "../utils/helpers.ts";
 
 export const purchaseMembership = async (c: Context) => {
   const { memberId, planId, paymentData } = c.get("validData");
+  const idempotencyKey = c.get("idempotencyKey");
   const gymId = c.get("gymId");
   const user = c.get("user");
 
@@ -25,6 +26,7 @@ export const purchaseMembership = async (c: Context) => {
     memberId,
     planId,
     paymentData,
+    idempotencyKey,
   );
   if (!result.ok) {
     return failure(c, result.error, result.status);

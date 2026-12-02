@@ -186,6 +186,7 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${unauthorizedToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({ memberId, planId, paymentData: { paymentMethod: "cash" } }),
       });
@@ -197,12 +198,37 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
   });
 
   describe("Validation Errors", () => {
+    test("POST /api/v1/membership should return 400 without an Idempotency-Key header", async () => {
+      const response = await app.request("/api/v1/membership", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${staffToken}`,
+        },
+        body: JSON.stringify({
+          memberId,
+          planId,
+          paymentData: { paymentMethod: "cash" },
+        }),
+      });
+
+      expect(response.status).toBe(400);
+      const result = (await response.json()) as any;
+      expect(result.error.code).toBe("INPUT_VALIDATION_ERROR");
+      const sold = await connection
+        .select()
+        .from(memberships)
+        .where(eq(memberships.memberId, memberId));
+      expect(sold).toHaveLength(0);
+    });
+
     test("POST /api/v1/membership should return 400 BAD_REQUEST if body is missing required fields", async () => {
       const response = await app.request("/api/v1/membership", {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${staffToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({ memberId: "invalid-uuid" }),
       });
@@ -233,6 +259,7 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${ownerToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({ memberId, planId }),
       });
@@ -248,6 +275,7 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
         headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${ownerToken}`,
+          "Idempotency-Key": crypto.randomUUID(),
         },
         body: JSON.stringify({
           memberId,

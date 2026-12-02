@@ -12,6 +12,7 @@ export const recordPayment = async (
     amount: number;
     paymentMethod: "cash" | "telebirr" | "bank";
     referenceCode?: string;
+    idempotencyKey?: string;
   },
   db: DbOrTx = connection,
 ) => {
@@ -54,6 +55,7 @@ export const recordPayment = async (
       amount: data.amount,
       paymentMethod: data.paymentMethod,
       referenceCode: data.referenceCode,
+      idempotencyKey: data.idempotencyKey,
       paidAt: new Date(),
     })
     .returning();

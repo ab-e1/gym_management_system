@@ -17,6 +17,19 @@ import { type SalePayment } from "../schema/payment.schema.ts";
 type MembershipPlan = typeof membershipPlans.$inferSelect;
 type Membership = typeof memberships.$inferSelect;
 type PaymentRecord = typeof payments.$inferSelect;
+type Member = typeof members.$inferSelect;
+
+/** One sale: who bought, what they got, and what they paid. */
+export type Sale = {
+  member: Member;
+  membership: Membership;
+  payment: PaymentRecord;
+};
+
+/** What every sale endpoint answers. `already_recorded` means a retry: nothing new was written. */
+export type SaleResult = Sale & {
+  outcome: "new" | "returned" | "renewed" | "already_recorded";
+};
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -95,6 +108,7 @@ export const sellMembership = async (
   memberId: string,
   plan: MembershipPlan,
   payment: SalePayment,
+  idempotencyKey: string,
 ): Promise<{ membership: Membership; paymentRecord: PaymentRecord }> => {
   //what does sell membership needs to do
   // it needs to create a memebrship with recordPayments, if one fail teh other should fail this is the only purpose of this \
@@ -132,6 +146,7 @@ export const sellMembership = async (
       amount: plan.price,
       paymentMethod: payment.paymentMethod,
       referenceCode: payment.referenceCode,
+      idempotencyKey,
     },
     tx,
   );
@@ -143,12 +158,53 @@ export const sellMembership = async (
   return { membership: membership, paymentRecord: result.data };
 };
 
+/** The sale an earlier request made with this Idempotency-Key, if any. */
+export const findSaleByIdempotencyKey = async (
+  db: DbOrTx,
+  gymId: string,
+  idempotencyKey: string,
+): Promise<Sale | undefined> => {
+  const [sale] = await db
+    .select({ member: members, membership: memberships, payment: payments })
+    .from(payments)
+    .innerJoin(memberships, eq(memberships.id, payments.membershipId))
+    .innerJoin(members, eq(members.id, memberships.memberId))
+    .where(
+      and(
+        eq(payments.gymId, gymId),
+        eq(payments.idempotencyKey, idempotencyKey),
+      ),
+    );
+  return sale;
+};
+
+/**
+ * The answer to a retried sale. For the same member it is the original sale,
+ * so the client gets the answer the lost response would have given. For
+ * another member the key was reused by mistake: never hand back their sale.
+ */
+export const replaySale = (sale: Sale, sameMember: boolean) => {
+  if (!sameMember) {
+    return {
+      ok: false as const,
+      error: {
+        code: "IDEMPOTENCY_KEY_REUSED",
+        message: "This Idempotency-Key was already used for another sale",
+      },
+      status: 409 as ContentfulStatusCode,
+    };
+  }
+  const data: SaleResult = { outcome: "already_recorded", ...sale };
+  return { ok: true as const, data, status: 200 as ContentfulStatusCode };
+};
+
 export const purchaseMembership = async (
   gymId: string,
   staffId: string,
   memberId: string,
   planId: string,
   paymentData: SalePayment,
+  idempotencyKey: string,
 ) => {
   return await connection.transaction(async (tx) => {
     // 1. Validate target member exists in this gym
@@ -174,6 +230,11 @@ export const purchaseMembership = async (
         status: 404 as ContentfulStatusCode,
       };
     }
+
+    // After the member lock, so a retry racing its original waits and then finds it.
+    const previous = await findSaleByIdempotencyKey(tx, gymId, idempotencyKey);
+    if (previous) return replaySale(previous, previous.member.id === memberId);
+
     if (targetUser.status === "banned") {
       return {
         ok: false as const,
@@ -185,7 +246,6 @@ export const purchaseMembership = async (
         status: 403 as ContentfulStatusCode,
       };
     }
-
     // 2. Validate target plan exists in this gym
     const targetPlan = await findActivePlan(tx, gymId, planId);
 
@@ -200,25 +260,31 @@ export const purchaseMembership = async (
       };
     }
 
-    const newMembership = await sellMembership(
+    const { membership, paymentRecord } = await sellMembership(
       tx,
       gymId,
       staffId,
       memberId,
       targetPlan,
       paymentData,
+      idempotencyKey,
     );
-    if (targetUser.status === "inactive") {
-      await tx
-        .update(members)
-        .set({ status: "active" })
-        .where(and(eq(members.id, memberId), eq(members.gymId, gymId)));
-    }
-    return {
-      ok: true as const,
-      data: newMembership,
-      status: 201 as ContentfulStatusCode,
+    const [member] =
+      targetUser.status === "inactive"
+        ? await tx
+            .update(members)
+            .set({ status: "active" })
+            .where(and(eq(members.id, memberId), eq(members.gymId, gymId)))
+            .returning()
+        : [targetUser];
+
+    const data: SaleResult = {
+      outcome: "renewed",
+      member,
+      membership,
+      payment: paymentRecord,
     };
+    return { ok: true as const, data, status: 201 as ContentfulStatusCode };
   });
 };
 

@@ -237,11 +237,17 @@ export const payments = p.pgTable(
       .notNull(),
     paidAt: p.timestamp("paid_at").defaultNow().notNull(),
     referenceCode: p.text("reference_code"),
+    // Sent by the client in the Idempotency-Key header; a retried sale finds the first one by it.
+    idempotencyKey: p.uuid("idempotency_key"),
   },
   (table) => [
     p.index("payments_memberships_id_idx").on(table.membershipId),
     p.index("payments_gym_id_idx").on(table.gymId),
     p.index("payments_paid_at_idx").on(table.paidAt),
+    // NULLs are distinct in Postgres, so older payments without a key never collide.
+    p
+      .uniqueIndex("payments_gym_idempotency_key_unique")
+      .on(table.gymId, table.idempotencyKey),
     p.check("amount_positive_check", sql`${table.amount} > 0`),
   ],
 );
