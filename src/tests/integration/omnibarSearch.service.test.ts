@@ -130,10 +130,10 @@ describe("Omnibar Search Service Integration Tests", () => {
           expect(
             searchResult.data.activeMembership.daysRemaining,
           ).toBeGreaterThanOrEqual(14);
+          // No upgrade endpoint exists, so the omnibar must not offer one.
           expect(searchResult.data.availableActions).toEqual([
             "CHECK_IN",
             "RENEW_EARLY",
-            "UPGRADE",
           ]);
         }
       }

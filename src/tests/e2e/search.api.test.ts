@@ -409,10 +409,10 @@ describe("Search API E2E Tests (/api/v1/search & /api/v1/search/omnibar)", () =>
       expect(body.data.activeMembership.daysRemaining).toBeGreaterThanOrEqual(
         14,
       );
+      // No upgrade endpoint exists, so the omnibar must not offer one.
       expect(body.data.availableActions).toEqual([
         "CHECK_IN",
         "RENEW_EARLY",
-        "UPGRADE",
       ]);
     });
 
