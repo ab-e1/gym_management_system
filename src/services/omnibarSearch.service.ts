@@ -40,7 +40,6 @@ export type OmnibarAction =
   | "CHECK_IN"
   | "RENEW"
   | "RENEW_EARLY"
-  | "UPGRADE"
   | "ASSIGN_MEMBERSHIP"
   | "NO_ENTRY"
   | "CONTACT_OWNER";
@@ -91,7 +90,11 @@ export type CandidateMemberCard = {
   phoneNumber: string;
   photoUrl: string | null;
   state:
-    "ACTIVE" | "EXPIRED" | "NO_MEMBERSHIP" | "BANNED_OR_SUSPENDED" | "ARCHIVED";
+    | "ACTIVE"
+    | "EXPIRED"
+    | "NO_MEMBERSHIP"
+    | "BANNED_OR_SUSPENDED"
+    | "ARCHIVED";
   planName: string | null;
   daysRemaining?: number;
   daysExpired?: number;
@@ -134,7 +137,6 @@ export const omnibarSearch = async (
   const normalizedPhone = normalizePhoneNumber(cleanedDigits);
 
   if (normalizedPhone) {
-
     // Fast O(1) Unique Index Lookup on (gym_id, phone)
     const [targetUser] = await connection
       .select({
@@ -159,7 +161,7 @@ export const omnibarSearch = async (
           type: "PHONE_MATCH" as const,
           state: "NOT_FOUND" as const,
           searchedPhone: normalizedPhone,
-          availableActions: ["ENROLL"] as OmnibarAction[],
+          availableActions: ["ENROLL"],
         },
         status: 200 as ContentfulStatusCode,
       };
@@ -183,7 +185,7 @@ export const omnibarSearch = async (
           type: "PHONE_MATCH" as const,
           state: "BANNED_OR_SUSPENDED" as const,
           member: memberSummary,
-          availableActions: ["NO_ENTRY", "CONTACT_OWNER"] as OmnibarAction[],
+          availableActions: ["NO_ENTRY", "CONTACT_OWNER"],
         },
         status: 200 as ContentfulStatusCode,
       };
@@ -197,7 +199,7 @@ export const omnibarSearch = async (
           type: "PHONE_MATCH" as const,
           state: "ARCHIVED" as const,
           member: memberSummary,
-          availableActions: ["ENROLL"] as OmnibarAction[],
+          availableActions: ["ENROLL"],
         },
         status: 200 as ContentfulStatusCode,
       };
@@ -254,11 +256,7 @@ export const omnibarSearch = async (
             endDate: activeSub.endDate.toISOString(),
             daysRemaining,
           },
-          availableActions: [
-            "CHECK_IN",
-            "RENEW_EARLY",
-            "UPGRADE",
-          ] as OmnibarAction[],
+          availableActions: ["CHECK_IN", "RENEW_EARLY"],
         },
         status: 200 as ContentfulStatusCode,
       };
@@ -287,7 +285,7 @@ export const omnibarSearch = async (
             endDate: latestSub.endDate.toISOString(),
             daysExpired,
           },
-          availableActions: ["RENEW"] as OmnibarAction[],
+          availableActions: ["RENEW"],
         },
         status: 200 as ContentfulStatusCode,
       };
@@ -300,7 +298,7 @@ export const omnibarSearch = async (
         type: "PHONE_MATCH" as const,
         state: "NO_MEMBERSHIP" as const,
         member: memberSummary,
-        availableActions: ["ASSIGN_MEMBERSHIP"] as OmnibarAction[],
+        availableActions: ["ASSIGN_MEMBERSHIP"],
       },
       status: 200 as ContentfulStatusCode,
     };
