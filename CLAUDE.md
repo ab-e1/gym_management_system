@@ -110,7 +110,7 @@ For more information, read the Bun API docs in `node_modules/bun-types/docs/**.m
 ### Testing Command
 Always run integration & E2E tests with concurrency set to 1 to prevent PostgreSQL table lock timeouts:
 ```sh
-bun test --maxConcurrency=1
+bun test --parallel=1
 ```
 
 ### API Response Wrapper Standard
