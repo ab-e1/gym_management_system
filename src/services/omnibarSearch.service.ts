@@ -24,6 +24,8 @@ export type OmnibarActiveMembership = {
   startDate: string;
   endDate: string;
   daysRemaining: number;
+  /** The end of all paid time, including renewals stacked after this one. */
+  paidUntil: string;
 };
 
 export type OmnibarExpiredMembership = {
@@ -89,14 +91,10 @@ export type CandidateMemberCard = {
   name: string;
   phoneNumber: string;
   photoUrl: string | null;
-  state:
-    | "ACTIVE"
-    | "EXPIRED"
-    | "NO_MEMBERSHIP"
-    | "BANNED_OR_SUSPENDED"
-    | "ARCHIVED";
+  state: OmnibarState["state"];
   planName: string | null;
   daysRemaining?: number;
+  paidUntil?: string;
   daysExpired?: number;
 };
 
@@ -123,6 +121,161 @@ export type OmnibarSearchServiceResult =
       };
       status: ContentfulStatusCode;
     };
+
+export type OmnibarMembershipRow = {
+  id: string;
+  planId: string;
+  planName: string | null;
+  startDate: Date;
+  endDate: Date;
+  status: "active" | "expired" | "cancelled";
+};
+
+export type OmnibarState =
+  | { state: "BANNED_OR_SUSPENDED" }
+  | { state: "ARCHIVED" }
+  | { state: "NO_MEMBERSHIP" }
+  | { state: "EXPIRED"; membership: OmnibarMembershipRow; daysExpired: number }
+  | {
+      state: "ACTIVE";
+      membership: OmnibarMembershipRow;
+      daysRemaining: number;
+      paidUntil: Date;
+    };
+
+/**
+ * What the front desk sees for a member right now, used by both searches.
+ * ACTIVE needs a paid membership running now; a renewal stacked after it only
+ * extends paidUntil. Cancelled memberships never count.
+ */
+export const omnibarState = (
+  member: { status: "active" | "inactive" | "banned"; isDeleted: boolean },
+  memberships: OmnibarMembershipRow[],
+  now: Date,
+): OmnibarState => {
+  if (member.status === "banned") return { state: "BANNED_OR_SUSPENDED" };
+  if (member.isDeleted) return { state: "ARCHIVED" };
+
+  // Earliest end first: the first running plan is the one in use now,
+  // and the last one in a list is the latest to end.
+  const byEndDate = memberships.toSorted(
+    (a, b) => a.endDate.getTime() - b.endDate.getTime(),
+  );
+
+  const paid = byEndDate.filter((m) => m.status === "active");
+  const running = paid.find((m) => m.startDate <= now && now <= m.endDate);
+  if (running) {
+    return {
+      state: "ACTIVE",
+      membership: running,
+      daysRemaining: daysBetween(now, running.endDate),
+      paidUntil: (paid.at(-1) ?? running).endDate,
+    };
+  }
+
+  const ended = byEndDate.filter(
+    (m) => m.status === "expired" || (m.status === "active" && m.endDate < now),
+  );
+  const lastEnded = ended.at(-1);
+  if (lastEnded) {
+    return {
+      state: "EXPIRED",
+      membership: lastEnded,
+      daysExpired: daysBetween(lastEnded.endDate, now),
+    };
+  }
+
+  return { state: "NO_MEMBERSHIP" };
+};
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+/** Whole days from `from` to `to`, rounded up, never below 0. */
+const daysBetween = (from: Date, to: Date) =>
+  Math.max(0, Math.ceil((to.getTime() - from.getTime()) / DAY_MS));
+
+const planNameOf = (m: OmnibarMembershipRow) => m.planName ?? "Standard Plan";
+
+const toMembershipCard = (m: OmnibarMembershipRow) => ({
+  id: m.id,
+  planId: m.planId,
+  planName: planNameOf(m),
+  startDate: m.startDate.toISOString(),
+  endDate: m.endDate.toISOString(),
+});
+
+const toPhoneCard = (
+  member: OmnibarMemberSummary,
+  desk: OmnibarState,
+): PhoneSearchResult => {
+  const type = "PHONE_MATCH";
+  switch (desk.state) {
+    case "BANNED_OR_SUSPENDED":
+      return {
+        type,
+        state: desk.state,
+        member,
+        availableActions: ["NO_ENTRY", "CONTACT_OWNER"],
+      };
+    case "ARCHIVED":
+      return { type, state: desk.state, member, availableActions: ["ENROLL"] };
+    case "NO_MEMBERSHIP":
+      return {
+        type,
+        state: desk.state,
+        member,
+        availableActions: ["ASSIGN_MEMBERSHIP"],
+      };
+    case "EXPIRED":
+      return {
+        type,
+        state: desk.state,
+        member,
+        latestMembership: {
+          ...toMembershipCard(desk.membership),
+          daysExpired: desk.daysExpired,
+        },
+        availableActions: ["RENEW"],
+      };
+    case "ACTIVE":
+      return {
+        type,
+        state: desk.state,
+        member,
+        activeMembership: {
+          ...toMembershipCard(desk.membership),
+          daysRemaining: desk.daysRemaining,
+          paidUntil: desk.paidUntil.toISOString(),
+        },
+        availableActions: ["CHECK_IN", "RENEW_EARLY"],
+      };
+  }
+};
+
+const toCandidateCard = (
+  candidate: Pick<CandidateMemberCard, "id" | "name" | "phoneNumber" | "photoUrl">,
+  desk: OmnibarState,
+): CandidateMemberCard => {
+  const { id, name, phoneNumber, photoUrl } = candidate;
+  const card = { id, name, phoneNumber, photoUrl, state: desk.state };
+  switch (desk.state) {
+    case "ACTIVE":
+      return {
+        ...card,
+        planName: planNameOf(desk.membership),
+        daysRemaining: desk.daysRemaining,
+        paidUntil: desk.paidUntil.toISOString(),
+      };
+    case "EXPIRED":
+      return {
+        ...card,
+        planName: planNameOf(desk.membership),
+        daysExpired: desk.daysExpired,
+      };
+    default:
+      return { ...card, planName: null };
+  }
+};
 
 export const omnibarSearch = async (
   gymId: string,
@@ -177,39 +330,7 @@ export const omnibarSearch = async (
       isDeleted: targetUser.isDeleted,
     };
 
-    // 2. BANNED State
-    if (targetUser.status === "banned") {
-      return {
-        ok: true as const,
-        data: {
-          type: "PHONE_MATCH" as const,
-          state: "BANNED_OR_SUSPENDED" as const,
-          member: memberSummary,
-          availableActions: ["NO_ENTRY", "CONTACT_OWNER"],
-        },
-        status: 200 as ContentfulStatusCode,
-      };
-    }
-
-    // 3. ARCHIVED State (Soft-deleted former member eligible for re-enrollment)
-    if (targetUser.isDeleted) {
-      return {
-        ok: true as const,
-        data: {
-          type: "PHONE_MATCH" as const,
-          state: "ARCHIVED" as const,
-          member: memberSummary,
-          availableActions: ["ENROLL"],
-        },
-        status: 200 as ContentfulStatusCode,
-      };
-    }
-
-    const now = new Date();
-
-    // Query non-deleted memberships ordered by endDate DESC
-    // This gives us both active and expired memberships in a single DB query!
-    const userSubs = await connection
+    const memberSubs = await connection
       .select({
         id: memberships.id,
         planId: memberships.planId,
@@ -226,80 +347,12 @@ export const omnibarSearch = async (
           eq(memberships.memberId, targetUser.id),
           eq(memberships.isDeleted, false),
         ),
-      )
-      .orderBy(desc(memberships.endDate), desc(memberships.createdAt))
-      .limit(10);
-
-    // 3. Find if any membership is currently active
-    const activeSub = userSubs.find(
-      (sub) => sub.status === "active" && sub.endDate >= now,
-    );
-
-    if (activeSub) {
-      const msDiff = activeSub.endDate.getTime() - now.getTime();
-      const daysRemaining = Math.max(
-        0,
-        Math.ceil(msDiff / (1000 * 60 * 60 * 24)),
       );
 
-      return {
-        ok: true as const,
-        data: {
-          type: "PHONE_MATCH" as const,
-          state: "ACTIVE" as const,
-          member: memberSummary,
-          activeMembership: {
-            id: activeSub.id,
-            planId: activeSub.planId,
-            planName: activeSub.planName ?? "Standard Plan",
-            startDate: activeSub.startDate.toISOString(),
-            endDate: activeSub.endDate.toISOString(),
-            daysRemaining,
-          },
-          availableActions: ["CHECK_IN", "RENEW_EARLY"],
-        },
-        status: 200 as ContentfulStatusCode,
-      };
-    }
-
-    // 4. If no active subscription, check for past expired membership
-    if (userSubs.length > 0) {
-      const latestSub = userSubs[0];
-      const msDiff = latestSub.endDate.getTime() - now.getTime();
-      const daysExpired = Math.max(
-        0,
-        Math.ceil(-msDiff / (1000 * 60 * 60 * 24)),
-      );
-
-      return {
-        ok: true as const,
-        data: {
-          type: "PHONE_MATCH" as const,
-          state: "EXPIRED" as const,
-          member: memberSummary,
-          latestMembership: {
-            id: latestSub.id,
-            planId: latestSub.planId,
-            planName: latestSub.planName ?? "Standard Plan",
-            startDate: latestSub.startDate.toISOString(),
-            endDate: latestSub.endDate.toISOString(),
-            daysExpired,
-          },
-          availableActions: ["RENEW"],
-        },
-        status: 200 as ContentfulStatusCode,
-      };
-    }
-
-    // 5. NO_MEMBERSHIP State (Registered lead or account without subscriptions)
+    const desk = omnibarState(targetUser, memberSubs, new Date());
     return {
       ok: true as const,
-      data: {
-        type: "PHONE_MATCH" as const,
-        state: "NO_MEMBERSHIP" as const,
-        member: memberSummary,
-        availableActions: ["ASSIGN_MEMBERSHIP"],
-      },
+      data: toPhoneCard(memberSummary, desk),
       status: 200 as ContentfulStatusCode,
     };
   }
@@ -344,131 +397,37 @@ export const omnibarSearch = async (
     };
   }
 
-  // Extract IDs of eligible candidates (active or inactive, not banned and not deleted) to batch query their memberships in 1 SQL query
-  const eligibleCandidateIds = candidateUsers
-    .filter((u) => u.status !== "banned" && !u.isDeleted)
-    .map((u) => u.id);
-
-  const membershipsByUser = new Map<
-    string,
-    {
-      id: string;
-      userId: string;
-      planName: string | null;
-      startDate: Date;
-      endDate: Date;
-      status: "active" | "expired" | "cancelled";
-    }[]
-  >();
-
-  if (eligibleCandidateIds.length > 0) {
-    const allCandidateSubs = await connection
-      .select({
-        id: memberships.id,
-        userId: memberships.memberId,
-        planName: membershipPlans.name,
-        startDate: memberships.startDate,
-        endDate: memberships.endDate,
-        status: memberships.status,
-      })
-      .from(memberships)
-      .leftJoin(membershipPlans, eq(memberships.planId, membershipPlans.id))
-      .where(
-        and(
-          eq(memberships.gymId, gymId),
-          inArray(memberships.memberId, eligibleCandidateIds),
-          eq(memberships.isDeleted, false),
+  const candidateSubs = await connection
+    .select({
+      memberId: memberships.memberId,
+      id: memberships.id,
+      planId: memberships.planId,
+      planName: membershipPlans.name,
+      startDate: memberships.startDate,
+      endDate: memberships.endDate,
+      status: memberships.status,
+    })
+    .from(memberships)
+    .leftJoin(membershipPlans, eq(memberships.planId, membershipPlans.id))
+    .where(
+      and(
+        eq(memberships.gymId, gymId),
+        inArray(
+          memberships.memberId,
+          candidateUsers.map((c) => c.id),
         ),
-      )
-      .orderBy(desc(memberships.endDate), desc(memberships.createdAt));
-
-    for (const sub of allCandidateSubs) {
-      const list = membershipsByUser.get(sub.userId) || [];
-      list.push(sub);
-      membershipsByUser.set(sub.userId, list);
-    }
-  }
+        eq(memberships.isDeleted, false),
+      ),
+    );
+  const subsByMember = Map.groupBy(candidateSubs, (sub) => sub.memberId);
 
   const now = new Date();
-  const candidates: CandidateMemberCard[] = [];
-
-  for (const candidate of candidateUsers) {
-    if (candidate.status === "banned") {
-      candidates.push({
-        id: candidate.id,
-        name: candidate.name,
-        phoneNumber: candidate.phoneNumber,
-        photoUrl: candidate.photoUrl,
-        state: "BANNED_OR_SUSPENDED",
-        planName: null,
-      });
-      continue;
-    }
-
-    if (candidate.isDeleted) {
-      candidates.push({
-        id: candidate.id,
-        name: candidate.name,
-        phoneNumber: candidate.phoneNumber,
-        photoUrl: candidate.photoUrl,
-        state: "ARCHIVED",
-        planName: null,
-      });
-      continue;
-    }
-
-    const userSubs = membershipsByUser.get(candidate.id) || [];
-    const activeSub = userSubs.find(
-      (s) => s.status === "active" && s.endDate >= now,
-    );
-
-    if (activeSub) {
-      const msDiff = activeSub.endDate.getTime() - now.getTime();
-      const daysRemaining = Math.max(
-        0,
-        Math.ceil(msDiff / (1000 * 60 * 60 * 24)),
-      );
-      candidates.push({
-        id: candidate.id,
-        name: candidate.name,
-        phoneNumber: candidate.phoneNumber,
-        photoUrl: candidate.photoUrl,
-        state: "ACTIVE",
-        planName: activeSub.planName ?? "Standard Plan",
-        daysRemaining,
-      });
-      continue;
-    }
-
-    if (userSubs.length > 0) {
-      const latestSub = userSubs[0];
-      const msDiff = latestSub.endDate.getTime() - now.getTime();
-      const daysExpired = Math.max(
-        0,
-        Math.ceil(-msDiff / (1000 * 60 * 60 * 24)),
-      );
-      candidates.push({
-        id: candidate.id,
-        name: candidate.name,
-        phoneNumber: candidate.phoneNumber,
-        photoUrl: candidate.photoUrl,
-        state: "EXPIRED",
-        planName: latestSub.planName ?? "Standard Plan",
-        daysExpired,
-      });
-      continue;
-    }
-
-    // No membership history
-    candidates.push({
-      id: candidate.id,
-      name: candidate.name,
-      phoneNumber: candidate.phoneNumber,
-      photoUrl: candidate.photoUrl,
-      state: "NO_MEMBERSHIP",
-      planName: null,
-    });
-  }
+  const candidates = candidateUsers.map((candidate) =>
+    toCandidateCard(
+      candidate,
+      omnibarState(candidate, subsByMember.get(candidate.id) ?? [], now),
+    ),
+  );
 
   return {
     ok: true as const,
