@@ -11,10 +11,51 @@ import {
 } from "../../db/schema.ts";
 import { omnibarSearch } from "../../services/omnibarSearch.service.ts";
 
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 describe("Omnibar Search Service Integration Tests", () => {
   let primaryGymId: string;
   let secondaryGymId: string;
   let standardPlanId: string;
+
+  /** A member 20 days into a plan with 10 days left, and a renewal stacked after it. */
+  const seedStackedRenewal = async (name: string, phoneNumber: string) => {
+    const [member] = await connection
+      .insert(members)
+      .values({ gymId: primaryGymId, name, phoneNumber, status: "active" })
+      .returning();
+    const [renewalPlan] = await connection
+      .insert(membershipPlans)
+      .values({
+        gymId: primaryGymId,
+        name: `Renewal plan for ${name}`,
+        price: 4500,
+        duration: 30,
+      })
+      .returning();
+
+    const firstEnd = new Date(Date.now() + 10 * DAY_MS);
+    const secondEnd = new Date(Date.now() + 40 * DAY_MS);
+    await connection.insert(memberships).values([
+      {
+        gymId: primaryGymId,
+        memberId: member.id,
+        planId: standardPlanId,
+        startDate: new Date(Date.now() - 20 * DAY_MS),
+        endDate: firstEnd,
+        status: "active",
+      },
+      {
+        gymId: primaryGymId,
+        memberId: member.id,
+        planId: renewalPlan.id,
+        startDate: firstEnd,
+        endDate: secondEnd,
+        status: "active",
+      },
+    ]);
+    return { member, firstEnd, secondEnd };
+  };
 
   beforeAll(async () => {
     // Teardown in reverse dependency order
@@ -352,54 +393,98 @@ describe("Omnibar Search Service Integration Tests", () => {
       }
     });
 
-    test("should pick furthest active membership when member has stacked renewals", async () => {
-      const [stackedMember] = await connection
+    test("should show the running plan, not a stacked renewal, with paidUntil covering both", async () => {
+      const { firstEnd, secondEnd } = await seedStackedRenewal(
+        "Stacked Renewal Member",
+        "+251955667788",
+      );
+
+      const result = await omnibarSearch(primaryGymId, "0955667788");
+
+      expect(result.ok && result.data.type === "PHONE_MATCH").toBe(true);
+      if (!result.ok || result.data.type !== "PHONE_MATCH") return;
+      expect(result.data.state).toBe("ACTIVE");
+      if (result.data.state !== "ACTIVE") return;
+      expect(result.data.activeMembership).toMatchObject({
+        planName: "Monthly Gym & Cardio",
+        endDate: firstEnd.toISOString(),
+        daysRemaining: 10,
+        paidUntil: secondEnd.toISOString(),
+      });
+      expect(result.data.availableActions).toEqual(["CHECK_IN", "RENEW_EARLY"]);
+    });
+
+    test("should find the running plan behind many stacked renewals", async () => {
+      const [member] = await connection
         .insert(members)
         .values({
           gymId: primaryGymId,
-          name: "Stacked Renewal Member",
-          phoneNumber: "+251955667788",
+          name: "Many Renewals Member",
+          phoneNumber: "+251955667700",
           status: "active",
         })
         .returning();
 
-      const firstEnd = new Date(Date.now() + 10 * 24 * 60 * 60 * 1000); // 10 days
-      const secondEnd = new Date(Date.now() + 40 * 24 * 60 * 60 * 1000); // 40 days
-
-      // Initial active membership
-      await connection.insert(memberships).values({
+      // Plan 0 runs now (10 days left); 11 monthly renewals are stacked after it.
+      const plans = Array.from({ length: 12 }, (_, i) => ({
         gymId: primaryGymId,
-        memberId: stackedMember.id,
+        memberId: member.id,
         planId: standardPlanId,
-        startDate: new Date(),
-        endDate: firstEnd,
-        status: "active",
+        startDate: new Date(Date.now() + (i * 30 - 20) * DAY_MS),
+        endDate: new Date(Date.now() + (i * 30 + 10) * DAY_MS),
+        status: "active" as const,
+      }));
+      await connection.insert(memberships).values(plans);
+
+      const result = await omnibarSearch(primaryGymId, "0955667700");
+
+      expect(result.ok && result.data.type === "PHONE_MATCH").toBe(true);
+      if (!result.ok || result.data.type !== "PHONE_MATCH") return;
+      expect(result.data.state).toBe("ACTIVE");
+      if (result.data.state !== "ACTIVE") return;
+      expect(result.data.activeMembership).toMatchObject({
+        daysRemaining: 10,
+        paidUntil: plans[11].endDate.toISOString(),
       });
+    });
 
-      // Stacked renewal
-      await connection.insert(memberships).values({
-        gymId: primaryGymId,
-        memberId: stackedMember.id,
-        planId: standardPlanId,
-        startDate: firstEnd,
-        endDate: secondEnd,
-        status: "active",
-      });
+    test("should not let a member in when the current plan is cancelled and only a future one is left", async () => {
+      const [member] = await connection
+        .insert(members)
+        .values({
+          gymId: primaryGymId,
+          name: "Cancelled Current Member",
+          phoneNumber: "+251955667799",
+          status: "active",
+        })
+        .returning();
 
-      const result = await omnibarSearch(primaryGymId, "0955667788");
+      const cancelledEnd = new Date(Date.now() + 10 * DAY_MS);
+      await connection.insert(memberships).values([
+        {
+          gymId: primaryGymId,
+          memberId: member.id,
+          planId: standardPlanId,
+          startDate: new Date(Date.now() - 20 * DAY_MS),
+          endDate: cancelledEnd,
+          status: "cancelled",
+        },
+        {
+          gymId: primaryGymId,
+          memberId: member.id,
+          planId: standardPlanId,
+          startDate: cancelledEnd,
+          endDate: new Date(Date.now() + 40 * DAY_MS),
+          status: "active",
+        },
+      ]);
 
-      expect(result.ok).toBe(true);
-      if (result.ok) {
-        expect(result.data.type).toBe("PHONE_MATCH");
-        if (
-          result.data.type === "PHONE_MATCH" &&
-          result.data.state === "ACTIVE"
-        ) {
-          expect(
-            result.data.activeMembership.daysRemaining,
-          ).toBeGreaterThanOrEqual(39);
-        }
-      }
+      const result = await omnibarSearch(primaryGymId, "0955667799");
+
+      expect(result.ok && result.data.type === "PHONE_MATCH").toBe(true);
+      if (!result.ok || result.data.type !== "PHONE_MATCH") return;
+      expect(result.data.state).toBe("NO_MEMBERSHIP");
+      expect(result.data.availableActions).not.toContain("CHECK_IN");
     });
   });
 
@@ -534,6 +619,25 @@ describe("Omnibar Search Service Integration Tests", () => {
           expect(found!.daysExpired).toBeGreaterThanOrEqual(10);
         }
       }
+    });
+
+    test("should show the running plan, not a stacked renewal, in candidate cards", async () => {
+      const { member, secondEnd } = await seedStackedRenewal(
+        "Stacked Candidate Member",
+        "+251977445566",
+      );
+
+      const result = await omnibarSearch(primaryGymId, "Stacked Candidate", 5);
+
+      expect(result.ok && result.data.type === "NAME_MATCH").toBe(true);
+      if (!result.ok || result.data.type !== "NAME_MATCH") return;
+      const card = result.data.candidates.find((c) => c.id === member.id);
+      expect(card).toMatchObject({
+        state: "ACTIVE",
+        planName: "Monthly Gym & Cardio",
+        daysRemaining: 10,
+        paidUntil: secondEnd.toISOString(),
+      });
     });
 
     test("should return candidates in deterministic alphabetical order by name", async () => {
