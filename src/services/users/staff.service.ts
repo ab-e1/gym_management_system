@@ -183,7 +183,7 @@ export const getAllStaff = async (
   page: number = 1,
   limit: number = 10,
   search?: string,
-  role?: "staff" | "coach" | "admin",
+  role?: "staff" | "coach",
 ) => {
   const offset = (page - 1) * limit;
   const ethiopianPhoneRegex = /^(?:\+251|251|0)?[97]\d{8}$/;
@@ -365,7 +365,7 @@ export const updateStaff = async (
     // 2. Prepare badge-only updates (strictly leaving global users identity untouched)
     const badgeUpdates: {
       name?: string;
-      role?: "staff" | "coach" | "admin";
+      role?: "staff" | "coach";
       status?: "active" | "suspended";
     } = {};
 
@@ -469,7 +469,7 @@ export const deleteStaffToggle = async (gymId: string, id: string) => {
   };
 };
 /**
- * Promotes an existing CRM gym member to a staff/coach/admin role.
+ * Promotes an existing CRM gym member to a staff/coach/ role.
  *
  * Flow:
  * 1. Verifies member exists in this gym's `members` CRM.
@@ -481,7 +481,7 @@ export const deleteStaffToggle = async (gymId: string, id: string) => {
 export const promoteMemberToStaff = async (
   gymId: string,
   memberId: string,
-  role: "staff" | "coach" | "admin" = "staff",
+  role: "staff" | "coach" = "staff",
 ) => {
   return await connection.transaction(async (tx) => {
     // 1. Verify target member exists in this gym's members CRM

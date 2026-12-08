@@ -73,7 +73,7 @@ const resolveEnrollee = async (
       ok: false as const,
       error: {
         code: "MEMBER_BANNED",
-        message: "member is banned contact owner or admin to unban",
+        message: "member is banned contact owner to unban",
       },
       status: 403 as ContentfulStatusCode,
     };

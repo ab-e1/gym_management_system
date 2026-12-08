@@ -90,15 +90,13 @@ describe("Auth & Session Service Real Database Integration Suite", () => {
       .returning();
     activeUserId = activeUser.id;
 
-    await connection
-      .insert(gymStaff)
-      .values({
-        gymId,
-        userId: activeUserId,
-        role: "coach",
-        status: "active",
-        isDeleted: false,
-      });
+    await connection.insert(gymStaff).values({
+      gymId,
+      userId: activeUserId,
+      role: "coach",
+      status: "active",
+      isDeleted: false,
+    });
 
     // 3. Seed inactive user
     const [inactiveUser] = await connection
@@ -139,13 +137,11 @@ describe("Auth & Session Service Real Database Integration Suite", () => {
     });
 
     // 5. Seed user without gym staff badge
-    await connection
-      .insert(users)
-      .values({
-        name: "Orphan User",
-        phoneNumber: userWithoutBadgePhone,
-        status: "active",
-      });
+    await connection.insert(users).values({
+      name: "Orphan User",
+      phoneNumber: userWithoutBadgePhone,
+      status: "active",
+    });
 
     // 6. Seed user with suspended gym badge
     const [suspUser] = await connection
@@ -958,7 +954,7 @@ describe("Auth & Session Service Real Database Integration Suite", () => {
       await connection.insert(gymStaff).values({
         gymId: gym2Id,
         userId: activeUserId,
-        role: "admin",
+        role: "staff",
         status: "active",
         isDeleted: false,
       });
