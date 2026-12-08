@@ -128,7 +128,7 @@ export type OmnibarMembershipRow = {
   planName: string | null;
   startDate: Date;
   endDate: Date;
-  status: "active" | "expired" | "cancelled";
+  status: "active" | "expired" | "voided";
 };
 
 export type OmnibarState =
@@ -146,7 +146,7 @@ export type OmnibarState =
 /**
  * What the front desk sees for a member right now, used by both searches.
  * ACTIVE needs a paid membership running now; a renewal stacked after it only
- * extends paidUntil. Cancelled memberships never count.
+ * extends paidUntil. Voided memberships never count.
  */
 export const omnibarState = (
   member: { status: "active" | "inactive" | "banned"; isDeleted: boolean },
@@ -345,7 +345,6 @@ export const omnibarSearch = async (
         and(
           eq(memberships.gymId, gymId),
           eq(memberships.memberId, targetUser.id),
-          eq(memberships.isDeleted, false),
         ),
       );
 
@@ -416,7 +415,6 @@ export const omnibarSearch = async (
           memberships.memberId,
           candidateUsers.map((c) => c.id),
         ),
-        eq(memberships.isDeleted, false),
       ),
     );
   const subsByMember = Map.groupBy(candidateSubs, (sub) => sub.memberId);

@@ -21,7 +21,7 @@ export const gymStaffStatusEnum = p.pgEnum("gym_staff_status", [
 export const membershipStatusEnum = p.pgEnum("membership_status", [
   "active",
   "expired",
-  "cancelled",
+  "voided",
 ]);
 export const paymentMethodEnum = p.pgEnum("payment_method", [
   "bank",
@@ -193,7 +193,9 @@ export const memberships = p.pgTable(
     endDate: p.timestamp("end_date").notNull(),
     status: membershipStatusEnum("status").default("active").notNull(),
     lastNotifiedDay: p.timestamp("last_notified_day"),
-    isDeleted: p.boolean("is_deleted").default(false).notNull(),
+    voidedAt: p.timestamp("voided_at"),
+    voidReason: p.text("void_reason"),
+    voidedBy: p.uuid("voided_by").references(() => users.id),
     createdAt: p.timestamp("created_at").defaultNow().notNull(),
     updatedAt: p
       .timestamp("updated_at")
@@ -210,9 +212,6 @@ export const memberships = p.pgTable(
     p
       .index("memberships_member_active_idx")
       .on(table.gymId, table.memberId, table.status, table.endDate),
-    p
-      .index("memberships_gym_member_deleted_idx")
-      .on(table.gymId, table.memberId, table.isDeleted),
   ],
 );
 

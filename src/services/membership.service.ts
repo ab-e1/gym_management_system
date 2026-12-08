@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, lt, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, lt, ne, or } from "drizzle-orm";
 import {
   connection,
   type DbOrTx,
@@ -54,7 +54,6 @@ export const resolveMembershipStartDate = async (
         eq(memberships.gymId, gymId),
         eq(memberships.status, "active"),
         gte(memberships.endDate, new Date()),
-        eq(memberships.isDeleted, false),
       ),
     )
     .orderBy(desc(memberships.endDate))
@@ -292,16 +291,13 @@ export const getAllMemberships = async (
   gymId: string,
   page: number = 1,
   limit: number = 10,
-  statusFilter?: "active" | "expired" | "cancelled",
+  statusFilter?: "active" | "expired" | "voided",
   userIdFilter?: string,
 ) => {
   const offset = (page - 1) * limit;
   const now = new Date();
 
-  const conditions = [
-    eq(memberships.gymId, gymId),
-    eq(memberships.isDeleted, false),
-  ];
+  const conditions = [eq(memberships.gymId, gymId)];
 
   if (statusFilter) {
     if (statusFilter === "active") {
@@ -434,6 +430,9 @@ export const getMembershipById = async (gymId: string, id: string) => {
       startDate: memberships.startDate,
       endDate: memberships.endDate,
       status: memberships.status,
+      voidedAt: memberships.voidedAt,
+      voidedBy: memberships.voidedBy,
+      voidReason: memberships.voidReason,
       createdAt: memberships.createdAt,
     })
     .from(memberships)
@@ -452,13 +451,7 @@ export const getMembershipById = async (gymId: string, id: string) => {
         eq(membershipPlans.gymId, gymId),
       ),
     )
-    .where(
-      and(
-        eq(memberships.id, id),
-        eq(memberships.gymId, gymId),
-        eq(memberships.isDeleted, false),
-      ),
-    );
+    .where(and(eq(memberships.id, id), eq(memberships.gymId, gymId)));
 
   if (!rawRecord) {
     return {
@@ -487,78 +480,59 @@ export const getMembershipById = async (gymId: string, id: string) => {
     status: 200 as ContentfulStatusCode,
   };
 };
-
-export const updateMembershipStatus = async (
+/**
+ * Marks a sale as a staff mistake. A void is final: the sale stays on record
+ * with who voided it, when and why, and it no longer counts as paid time.
+ */
+export const voidMembership = async (
   gymId: string,
   id: string,
-  status: "active" | "expired" | "cancelled",
+  voidedBy: string,
+  voidReason: string,
+  now: Date = new Date(),
 ) => {
-  const [record] = await connection
-    .select()
-    .from(memberships)
+  // Checking the status inside the update means two voids at once cannot both win.
+  const [voided] = await connection
+    .update(memberships)
+    .set({ status: "voided", voidedAt: now, voidedBy, voidReason })
     .where(
       and(
         eq(memberships.id, id),
         eq(memberships.gymId, gymId),
-        eq(memberships.isDeleted, false),
+        ne(memberships.status, "voided"),
       ),
-    );
+    )
+    .returning();
 
-  if (!record) {
+  if (voided) {
     return {
-      ok: false as const,
-      error: {
-        code: "NOT_FOUND",
-        message: "Membership not found with the provided ID",
-      },
-      status: 404 as ContentfulStatusCode,
+      ok: true as const,
+      data: voided,
+      status: 200 as ContentfulStatusCode,
     };
   }
 
-  const [updated] = await connection
-    .update(memberships)
-    .set({ status })
-    .where(and(eq(memberships.id, id), eq(memberships.gymId, gymId)))
-    .returning();
-
-  return {
-    ok: true as const,
-    data: updated,
-    status: 200 as ContentfulStatusCode,
-  };
-};
-
-export const deleteMembershipToggle = async (gymId: string, id: string) => {
-  const [record] = await connection
-    .select()
+  const [existing] = await connection
+    .select({ id: memberships.id })
     .from(memberships)
     .where(and(eq(memberships.id, id), eq(memberships.gymId, gymId)));
 
-  if (!record) {
+  if (existing) {
     return {
       ok: false as const,
       error: {
-        code: "NOT_FOUND",
-        message: "Membership not found with the provided ID",
+        code: "ALREADY_VOIDED",
+        message: "This membership is already voided",
       },
-      status: 404 as ContentfulStatusCode,
+      status: 409 as ContentfulStatusCode,
     };
   }
-
-  const newDeleteState = !record.isDeleted;
-
-  await connection
-    .update(memberships)
-    .set({ isDeleted: newDeleteState })
-    .where(and(eq(memberships.id, id), eq(memberships.gymId, gymId)));
-
   return {
-    ok: true as const,
-    data: {
-      message: newDeleteState
-        ? "Membership soft-deleted successfully"
-        : "Membership recovered successfully",
+    ok: false as const,
+    error: {
+      code: "NOT_FOUND",
+      message: "Membership not found with the provided ID",
     },
-    status: 200 as ContentfulStatusCode,
+    status: 404 as ContentfulStatusCode,
   };
 };

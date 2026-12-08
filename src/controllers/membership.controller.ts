@@ -69,10 +69,11 @@ export const getMembershipById = async (c: Context) => {
   return success(c, result.data, result.status);
 };
 
-export const updateMembershipStatus = async (c: Context) => {
+export const voidMembership = async (c: Context) => {
   const gymId = c.get("gymId");
   const id = c.req.param("id");
-  const body = c.get("validData");
+  const { voidReason } = c.get("validData");
+  const user = c.get("user");
 
   if (!isValidUUID(id)) {
     return failure(
@@ -82,31 +83,12 @@ export const updateMembershipStatus = async (c: Context) => {
     );
   }
 
-  const result = await membershipServices.updateMembershipStatus(
+  const result = await membershipServices.voidMembership(
     gymId,
     id,
-    body.status,
+    user.id,
+    voidReason,
   );
-
-  if (!result.ok) {
-    return failure(c, result.error, result.status);
-  }
-  return success(c, result.data, result.status);
-};
-
-export const deleteMembershipToggle = async (c: Context) => {
-  const gymId = c.get("gymId");
-  const id = c.req.param("id");
-
-  if (!isValidUUID(id)) {
-    return failure(
-      c,
-      { code: "BAD_REQUEST", message: "A valid membership UUID is required" },
-      400 as ContentfulStatusCode,
-    );
-  }
-
-  const result = await membershipServices.deleteMembershipToggle(gymId, id);
   if (!result.ok) {
     return failure(c, result.error, result.status);
   }

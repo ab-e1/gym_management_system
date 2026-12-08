@@ -488,8 +488,8 @@ describe("membership service integration tests (TDD)", () => {
       }
     });
 
-    test("should exclude memberships of soft-deleted users (inner join gate)", async () => {
-      // 1. Seed soft-deleted CRM member
+    test("should exclude memberships of archived members (inner join gate)", async () => {
+      // 1. Seed an archived member
       const [deletedMember] = await connection
         .insert(members)
         .values({
@@ -629,35 +629,132 @@ describe("membership service integration tests (TDD)", () => {
     });
   });
 
-  describe("updateMembershipStatus & deleteMembershipToggle", () => {
-    test("should update status to cancelled", async () => {
-      const allRes = await membershipService.getAllMemberships(gymId, 1, 1);
-      if (allRes.ok && allRes.data.length > 0) {
-        const targetId = allRes.data[0].id;
-        const result = await membershipService.updateMembershipStatus(
+  describe("voidMembership", () => {
+    const DAY_MS = 24 * 60 * 60 * 1000;
+    const sellRunningMembership = async (phoneNumber: string) => {
+      const [member] = await connection
+        .insert(members)
+        .values({ gymId, name: "Void Member", phoneNumber })
+        .returning();
+      const [sale] = await connection
+        .insert(memberships)
+        .values({
           gymId,
-          targetId,
-          "cancelled",
-        );
+          memberId: member.id,
+          planId,
+          startDate: new Date(Date.now() - 5 * DAY_MS),
+          endDate: new Date(Date.now() + 25 * DAY_MS),
+        })
+        .returning();
+      return sale;
+    };
 
-        expect(result.ok).toBe(true);
-        if (result.ok) {
-          expect(result.data.status).toBe("cancelled");
-        }
-      }
+    test("records who voided the sale, when and why", async () => {
+      const sale = await sellRunningMembership("+251911000301");
+      const now = new Date();
+
+      const result = await membershipService.voidMembership(
+        gymId,
+        sale.id,
+        staffId,
+        "Sold to the wrong member",
+        now,
+      );
+
+      expect(result.ok).toBe(true);
+      const detail = await membershipService.getMembershipById(gymId, sale.id);
+      expect(detail.ok).toBe(true);
+      if (!detail.ok) return;
+      expect(detail.data).toMatchObject({
+        status: "voided",
+        voidedAt: now,
+        voidedBy: staffId,
+        voidReason: "Sold to the wrong member",
+      });
     });
 
-    test("should soft delete membership when toggled", async () => {
-      const allRes = await membershipService.getAllMemberships(gymId, 1, 1);
-      if (allRes.ok && allRes.data.length > 0) {
-        const targetId = allRes.data[0].id;
-        const result = await membershipService.deleteMembershipToggle(
-          gymId,
-          targetId,
-        );
+    test("keeps the voided sale in the list under the voided filter", async () => {
+      const sale = await sellRunningMembership("+251911000302");
+      await membershipService.voidMembership(gymId, sale.id, staffId, "Typo");
 
-        expect(result.ok).toBe(true);
-      }
+      const list = await membershipService.getAllMemberships(
+        gymId,
+        1,
+        100,
+        "voided",
+      );
+
+      expect(list.ok).toBe(true);
+      if (!list.ok) return;
+      expect(list.data.map((m) => m.id)).toContain(sale.id);
+    });
+
+    test("refuses a second void with 409 and keeps the first reason", async () => {
+      const sale = await sellRunningMembership("+251911000303");
+      await membershipService.voidMembership(gymId, sale.id, staffId, "First");
+
+      const second = await membershipService.voidMembership(
+        gymId,
+        sale.id,
+        staffId,
+        "Second",
+      );
+
+      expect(second.ok).toBe(false);
+      if (second.ok) return;
+      expect(second.status).toBe(409);
+      expect(second.error.code).toBe("ALREADY_VOIDED");
+      const detail = await membershipService.getMembershipById(gymId, sale.id);
+      expect(detail.ok && detail.data.voidReason).toBe("First");
+    });
+
+    test("lets only one of two voids at the same moment win", async () => {
+      const sale = await sellRunningMembership("+251911000304");
+
+      const results = await Promise.all([
+        membershipService.voidMembership(gymId, sale.id, staffId, "Phone"),
+        membershipService.voidMembership(gymId, sale.id, staffId, "Laptop"),
+      ]);
+
+      expect(results.filter((r) => r.ok)).toHaveLength(1);
+      expect(results.filter((r) => r.status === 409)).toHaveLength(1);
+    });
+
+    test("returns 404 for a membership that does not exist", async () => {
+      const result = await membershipService.voidMembership(
+        gymId,
+        crypto.randomUUID(),
+        staffId,
+        "Missing",
+      );
+
+      expect(result.status).toBe(404);
+    });
+
+    test("a voided sale no longer counts, so the next sale starts now", async () => {
+      const sale = await sellRunningMembership("+251911000305");
+      await membershipService.voidMembership(
+        gymId,
+        sale.id,
+        staffId,
+        "Wrong plan",
+      );
+
+      const before = Date.now();
+      const resale = await membershipService.purchaseMembership(
+        gymId,
+        staffId,
+        sale.memberId,
+        planId,
+        { paymentMethod: "cash" },
+        crypto.randomUUID(),
+      );
+
+      expect(resale.ok).toBe(true);
+      if (!resale.ok) return;
+      const startedAt = resale.data.membership.startDate.getTime();
+      expect(startedAt).toBeGreaterThanOrEqual(before);
+      expect(startedAt).toBeLessThan(sale.endDate.getTime());
     });
   });
 

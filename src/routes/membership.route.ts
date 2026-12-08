@@ -6,34 +6,39 @@ import { requireIdempotencyKey } from "../middleware/idempotency.middleware.ts";
 import {
   membershipQuerySchema,
   purchaseMembershipSchema,
-  updateMembershipStatusSchema,
+  voidMembershipSchema,
 } from "../schema/membership.schema";
 
 const membershipRoute = new Hono();
 
-membershipRoute.use("*", requiredAuth, requiredRole("owner", "staff"));
+membershipRoute.use("*", requiredAuth);
 
 membershipRoute.get(
   "/",
+  requiredRole("owner", "admin", "staff"),
   validate(membershipQuerySchema, "query"),
   membershipController.getAllMemberships,
 );
 
-membershipRoute.get("/:id", membershipController.getMembershipById);
+membershipRoute.get(
+  "/:id",
+  requiredRole("owner", "admin", "staff"),
+  membershipController.getMembershipById,
+);
 
 membershipRoute.post(
   "/",
+  requiredRole("owner", "admin", "staff"),
   requireIdempotencyKey,
   validate(purchaseMembershipSchema),
   membershipController.purchaseMembership,
 );
 
 membershipRoute.patch(
-  "/:id",
-  validate(updateMembershipStatusSchema),
-  membershipController.updateMembershipStatus,
+  "/:id/void",
+  requiredRole("owner", "admin"),
+  validate(voidMembershipSchema),
+  membershipController.voidMembership,
 );
-
-membershipRoute.delete("/:id", membershipController.deleteMembershipToggle);
 
 export default membershipRoute;
