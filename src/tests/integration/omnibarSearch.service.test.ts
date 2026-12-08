@@ -448,32 +448,32 @@ describe("Omnibar Search Service Integration Tests", () => {
       });
     });
 
-    test("should not let a member in when the current plan is cancelled and only a future one is left", async () => {
+    test("should not let a member in when the current plan is voided and only a future one is left", async () => {
       const [member] = await connection
         .insert(members)
         .values({
           gymId: primaryGymId,
-          name: "Cancelled Current Member",
+          name: "Voided Current Member",
           phoneNumber: "+251955667799",
           status: "active",
         })
         .returning();
 
-      const cancelledEnd = new Date(Date.now() + 10 * DAY_MS);
+      const voidedEnd = new Date(Date.now() + 10 * DAY_MS);
       await connection.insert(memberships).values([
         {
           gymId: primaryGymId,
           memberId: member.id,
           planId: standardPlanId,
           startDate: new Date(Date.now() - 20 * DAY_MS),
-          endDate: cancelledEnd,
-          status: "cancelled",
+          endDate: voidedEnd,
+          status: "voided",
         },
         {
           gymId: primaryGymId,
           memberId: member.id,
           planId: standardPlanId,
-          startDate: cancelledEnd,
+          startDate: voidedEnd,
           endDate: new Date(Date.now() + 40 * DAY_MS),
           status: "active",
         },

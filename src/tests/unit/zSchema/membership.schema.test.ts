@@ -1,8 +1,8 @@
 import { describe, test, expect } from "bun:test";
 import {
   purchaseMembershipSchema,
-  updateMembershipStatusSchema,
   membershipQuerySchema,
+  voidMembershipSchema,
 } from "../../../schema/membership.schema.ts";
 
 describe("membership Zod schema unit tests", () => {
@@ -77,36 +77,6 @@ describe("membership Zod schema unit tests", () => {
     });
   });
 
-  describe("updateMembershipStatusSchema", () => {
-    test("should pass for valid status: active", () => {
-      const result = updateMembershipStatusSchema.safeParse({
-        status: "active",
-      });
-      expect(result.success).toBe(true);
-    });
-
-    test("should pass for valid status: expired", () => {
-      const result = updateMembershipStatusSchema.safeParse({
-        status: "expired",
-      });
-      expect(result.success).toBe(true);
-    });
-
-    test("should pass for valid status: cancelled", () => {
-      const result = updateMembershipStatusSchema.safeParse({
-        status: "cancelled",
-      });
-      expect(result.success).toBe(true);
-    });
-
-    test("should fail for unrecognized status value", () => {
-      const result = updateMembershipStatusSchema.safeParse({
-        status: "unknown_status",
-      });
-      expect(result.success).toBe(false);
-    });
-  });
-
   describe("membershipQuerySchema", () => {
     test("should pass and assign default page 1 and limit 10", () => {
       const result = membershipQuerySchema.safeParse({});
@@ -155,6 +125,18 @@ describe("membership Zod schema unit tests", () => {
       const result = membershipQuerySchema.safeParse({
         userId: "invalid-uuid",
       });
+      expect(result.success).toBe(false);
+    });
+  });
+
+  describe("voidMembershipSchema", () => {
+    test("should trim the reason", () => {
+      const result = voidMembershipSchema.safeParse({ voidReason: "  Typo  " });
+      expect(result.success && result.data.voidReason).toBe("Typo");
+    });
+
+    test("should fail for a blank reason", () => {
+      const result = voidMembershipSchema.safeParse({ voidReason: "   " });
       expect(result.success).toBe(false);
     });
   });

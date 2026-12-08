@@ -104,10 +104,10 @@ describe("omnibarState", () => {
   });
 
   describe("not running now", () => {
-    test("a cancelled current plan with a stacked future one is not ACTIVE", () => {
+    test("a voided current plan with a stacked future one is not ACTIVE", () => {
       const result = omnibarState(
         activeMember,
-        [membership("Silver", -20, 10, "cancelled"), membership("Gold", 10, 40)],
+        [membership("Silver", -20, 10, "voided"), membership("Gold", 10, 40)],
         now,
       );
       expect(result).toEqual({ state: "NO_MEMBERSHIP" });
@@ -119,7 +119,7 @@ describe("omnibarState", () => {
         activeMember,
         [
           membership("Gold", 10, 40),
-          membership("Silver", -20, 10, "cancelled"),
+          membership("Silver", -20, 10, "voided"),
           bronze,
         ],
         now,
@@ -131,24 +131,24 @@ describe("omnibarState", () => {
       });
     });
 
-    test("a cancelled membership alone is NO_MEMBERSHIP, not EXPIRED", () => {
+    test("a voided membership alone is NO_MEMBERSHIP, not EXPIRED", () => {
       const result = omnibarState(
         activeMember,
-        [membership("Silver", -20, 10, "cancelled")],
+        [membership("Silver", -20, 10, "voided")],
         now,
       );
       expect(result).toEqual({ state: "NO_MEMBERSHIP" });
     });
 
-    test("EXPIRED shows the latest ended membership, skipping cancelled ones", () => {
+    test("EXPIRED shows the latest ended membership, skipping voided ones", () => {
       // Silver ended but the expiry job has not flipped its status yet.
       const silver = membership("Silver", -50, -20, "active");
       const result = omnibarState(
         activeMember,
         [
           membership("Bronze", -90, -60, "expired"),
-          // Cancelled, and it ended after Silver: it still must not be shown.
-          membership("Gold", -30, -5, "cancelled"),
+          // Voided, and it ended after Silver: it still must not be shown.
+          membership("Gold", -30, -5, "voided"),
           silver,
         ],
         now,

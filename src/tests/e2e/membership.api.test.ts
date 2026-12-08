@@ -363,38 +363,51 @@ describe("Membership API E2E Tests (/api/v1/membership)", () => {
       expect(result.error.code).toBe("BAD_REQUEST");
     });
 
-    test("PATCH /api/v1/membership/:id should update status to cancelled (200 OK)", async () => {
-      const response = await app.request(
-        `/api/v1/membership/${createdMembershipId}`,
-        {
-          method: "PATCH",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${ownerToken}`,
-          },
-          body: JSON.stringify({ status: "cancelled" }),
+    const voidRequest = (token: string, body?: object) =>
+      app.request(`/api/v1/membership/${createdMembershipId}/void`, {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${token}`,
         },
-      );
+        body: body && JSON.stringify(body),
+      });
 
-      expect(response.status).toBe(200);
+    test("PATCH /api/v1/membership/:id/void should refuse staff with 403", async () => {
+      const response = await voidRequest(staffToken, {
+        voidReason: "Sold to the wrong member",
+      });
+
+      expect(response.status).toBe(403);
       const result = (await response.json()) as any;
-      expect(result.ok).toBe(true);
-      expect(result.data.status).toBe("cancelled");
+      expect(result.error.code).toBe("FORBIDDEN");
     });
 
-    test("DELETE /api/v1/membership/:id should soft-delete membership (200 OK)", async () => {
-      const response = await app.request(
-        `/api/v1/membership/${createdMembershipId}`,
-        {
-          method: "DELETE",
-          headers: { Authorization: `Bearer ${ownerToken}` },
-        },
-      );
+    test("PATCH /api/v1/membership/:id/void should require a reason (400)", async () => {
+      const response = await voidRequest(ownerToken, { voidReason: "   " });
+
+      expect(response.status).toBe(400);
+      const result = (await response.json()) as any;
+      expect(result.error.code).toBe("INPUT_VALIDATION_ERROR");
+    });
+
+    test("PATCH /api/v1/membership/:id/void should let the owner void a sale (200)", async () => {
+      const response = await voidRequest(ownerToken, {
+        voidReason: "Sold to the wrong member",
+      });
 
       expect(response.status).toBe(200);
       const result = (await response.json()) as any;
-      expect(result.ok).toBe(true);
-      expect(result.data.message).toBe("Membership soft-deleted successfully");
+      expect(result.data.status).toBe("voided");
+      expect(result.data.voidReason).toBe("Sold to the wrong member");
+    });
+
+    test("PATCH /api/v1/membership/:id/void should refuse a second void with 409", async () => {
+      const response = await voidRequest(ownerToken, { voidReason: "Again" });
+
+      expect(response.status).toBe(409);
+      const result = (await response.json()) as any;
+      expect(result.error.code).toBe("ALREADY_VOIDED");
     });
   });
 });
