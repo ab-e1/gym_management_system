@@ -15,20 +15,20 @@ membershipRoute.use("*", requiredAuth);
 
 membershipRoute.get(
   "/",
-  requiredRole("owner", "admin", "staff"),
+  requiredRole("owner", "staff"),
   validate(membershipQuerySchema, "query"),
   membershipController.getAllMemberships,
 );
 
 membershipRoute.get(
   "/:id",
-  requiredRole("owner", "admin", "staff"),
+  requiredRole("owner", "staff"),
   membershipController.getMembershipById,
 );
 
 membershipRoute.post(
   "/",
-  requiredRole("owner", "admin", "staff"),
+  requiredRole("owner", "staff"),
   requireIdempotencyKey,
   validate(purchaseMembershipSchema),
   membershipController.purchaseMembership,
@@ -36,7 +36,7 @@ membershipRoute.post(
 
 membershipRoute.patch(
   "/:id/void",
-  requiredRole("owner", "admin"),
+  requiredRole("owner"),
   validate(voidMembershipSchema),
   membershipController.voidMembership,
 );

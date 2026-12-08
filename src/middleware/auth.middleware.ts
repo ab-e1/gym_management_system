@@ -15,7 +15,7 @@ type Env = {
   Variables: {
     session: typeof auth.$Infer.Session.session | null;
     user: typeof auth.$Infer.Session.user | null;
-    role: "owner" | "admin" | "staff" | "coach";
+    role: "owner" | "staff" | "coach";
     gymId: string;
   };
 };
@@ -99,7 +99,7 @@ export const requiredAuth = createMiddleware<Env>(
 );
 
 export const requiredRole = (
-  ...allowedRoles: ("owner" | "staff" | "admin" | "coach")[]
+  ...allowedRoles: ("owner" | "staff" | "coach")[]
 ) => {
   return createMiddleware<Env>(async (c: Context, next: Next) => {
     const role = c.get("role");

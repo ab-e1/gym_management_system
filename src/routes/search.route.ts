@@ -6,11 +6,7 @@ import { searchOmnibarSchema } from "../schema/search.schema.ts";
 
 const searchRoute = new Hono();
 
-searchRoute.use(
-  "*",
-  requiredAuth,
-  requiredRole("owner", "admin", "staff", "coach"),
-);
+searchRoute.use("*", requiredAuth, requiredRole("owner", "staff", "coach"));
 
 searchRoute.get(
   "/omnibar",

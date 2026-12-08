@@ -241,7 +241,7 @@ describe("integration test for the staff services", () => {
       }
     });
 
-    test("getStaffById should return details for coach and admin roles", async () => {
+    test("getStaffById should return details for coach role", async () => {
       const [coachUser] = await connection
         .insert(users)
         .values({

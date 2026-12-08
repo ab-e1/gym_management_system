@@ -18,12 +18,14 @@ let mockVerifications: Array<{
   expiresAt: Date;
 }> = [];
 
-let sendSmsMock = mock(async (phone: string, _message: string): Promise<SmsResult> => {
-  return {
-    ok: true as const,
-    data: { messageId: "msg-123", to: phone },
-  };
-});
+let sendSmsMock = mock(
+  async (phone: string, _message: string): Promise<SmsResult> => {
+    return {
+      ok: true as const,
+      data: { messageId: "msg-123", to: phone },
+    };
+  },
+);
 
 // Mock Drizzle connection
 const mockConnection = {
@@ -94,12 +96,14 @@ describe("Auth Service - sendOtp Unit & Security Suite", () => {
     mockUsers = [];
     mockGymStaff = [];
     mockVerifications = [];
-    sendSmsMock = mock(async (phone: string, _message: string): Promise<SmsResult> => {
-      return {
-        ok: true as const,
-        data: { messageId: "msg-123", to: phone },
-      };
-    });
+    sendSmsMock = mock(
+      async (phone: string, _message: string): Promise<SmsResult> => {
+        return {
+          ok: true as const,
+          data: { messageId: "msg-123", to: phone },
+        };
+      },
+    );
   });
 
   describe("1. Input Validation", () => {
@@ -216,7 +220,7 @@ describe("Auth Service - sendOtp Unit & Security Suite", () => {
           gymId: validGymId,
           status: "active",
           isDeleted: false,
-          role: "admin",
+          role: "staff",
         },
       ];
     });
@@ -291,21 +295,23 @@ describe("Auth Service - sendOtp Unit & Security Suite", () => {
           gymId: validGymId,
           status: "active",
           isDeleted: false,
-          role: "admin",
+          role: "staff",
         },
       ];
     });
 
     test("should answer the generic 200 and log the failure when SMS dispatch fails", async () => {
-      sendSmsMock = mock(async (_phone?: string, _message?: string): Promise<SmsResult> => {
-        return {
-          ok: false as const,
-          error: {
-            code: "GATEWAY_ERROR",
-            message: "AfroMessage upstream connection timeout",
-          },
-        };
-      });
+      sendSmsMock = mock(
+        async (_phone?: string, _message?: string): Promise<SmsResult> => {
+          return {
+            ok: false as const,
+            error: {
+              code: "GATEWAY_ERROR",
+              message: "AfroMessage upstream connection timeout",
+            },
+          };
+        },
+      );
       const errorLog = spyOn(console, "error").mockImplementation(() => {});
 
       try {

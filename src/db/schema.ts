@@ -9,7 +9,6 @@ export const userStatusEnum = p.pgEnum("user_status", [
 ]);
 export const gymStaffRoleEnum = p.pgEnum("gym_staff_role", [
   "owner",
-  "admin",
   "staff",
   "coach",
 ]);
