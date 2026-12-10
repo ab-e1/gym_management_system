@@ -1,5 +1,5 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { eq } from "drizzle-orm";
+import { and, asc, eq } from "drizzle-orm";
 import { connection } from "../../config/connection.ts";
 import * as membershipService from "../../services/membership.service.ts";
 import {
@@ -755,6 +755,187 @@ describe("membership service integration tests (TDD)", () => {
       const startedAt = resale.data.membership.startDate.getTime();
       expect(startedAt).toBeGreaterThanOrEqual(before);
       expect(startedAt).toBeLessThan(sale.endDate.getTime());
+    });
+
+    describe("closing the gap behind a voided plan", () => {
+      // Lays plans back to back the way sales stack them, the first one
+      // starting `startedDaysAgo` days ago.
+      const stackPlans = async (
+        phoneNumber: string,
+        startedDaysAgo: number,
+        lengthsInDays: number[],
+      ) => {
+        const [member] = await connection
+          .insert(members)
+          .values({ gymId, name: "Stacked Member", phoneNumber })
+          .returning();
+        const plans: (typeof memberships.$inferSelect)[] = [];
+        let startDate = new Date(Date.now() - startedDaysAgo * DAY_MS);
+        for (const days of lengthsInDays) {
+          const endDate = membershipService.calculateMembershipEndDate(
+            startDate,
+            days,
+          );
+          const [plan] = await connection
+            .insert(memberships)
+            .values({ gymId, memberId: member.id, planId, startDate, endDate })
+            .returning();
+          plans.push(plan);
+          startDate = endDate;
+        }
+        return plans;
+      };
+      const reload = async (id: string) => {
+        const [row] = await connection
+          .select()
+          .from(memberships)
+          .where(eq(memberships.id, id));
+        return row;
+      };
+      // Bun's toMatchObject skips Date values, so dates are compared as numbers.
+      const datesOf = (plan: typeof memberships.$inferSelect) => ({
+        startDate: plan.startDate.getTime(),
+        endDate: plan.endDate.getTime(),
+      });
+      const voidPlan = (id: string, now: Date = new Date()) =>
+        membershipService.voidMembership(gymId, id, staffId, "Mistake", now);
+      const sellTo = (targetMemberId: string) =>
+        membershipService.purchaseMembership(
+          gymId,
+          staffId,
+          targetMemberId,
+          planId,
+          { paymentMethod: "cash" },
+          crypto.randomUUID(),
+        );
+
+      test("voiding the running plan moves the stacked ones to start now, each keeping its length", async () => {
+        const [silver, gold, platinum] = await stackPlans(
+          "+251911000306",
+          5,
+          [30, 30, 45],
+        );
+        const now = new Date();
+
+        await voidPlan(silver.id, now);
+
+        const movedGold = await reload(gold.id);
+        const movedPlatinum = await reload(platinum.id);
+        expect(movedGold.startDate).toEqual(now);
+        expect(movedGold.endDate).toEqual(
+          membershipService.calculateMembershipEndDate(now, 30),
+        );
+        expect(movedPlatinum.startDate).toEqual(movedGold.endDate);
+        expect(movedPlatinum.endDate).toEqual(
+          membershipService.calculateMembershipEndDate(movedGold.endDate, 45),
+        );
+      });
+
+      test("voiding a stacked plan moves only the plans behind it into its slot", async () => {
+        const [silver, gold, platinum, diamond] = await stackPlans(
+          "+251911000307",
+          5,
+          [30, 30, 30, 45],
+        );
+
+        await voidPlan(platinum.id);
+
+        expect(datesOf(await reload(silver.id))).toEqual(datesOf(silver));
+        expect(datesOf(await reload(gold.id))).toEqual(datesOf(gold));
+        expect(datesOf(await reload(diamond.id))).toEqual({
+          startDate: platinum.startDate.getTime(),
+          endDate: membershipService
+            .calculateMembershipEndDate(platinum.startDate, 45)
+            .getTime(),
+        });
+      });
+
+      test("voiding the last plan in the stack moves nothing", async () => {
+        const [, gold, platinum] = await stackPlans(
+          "+251911000308",
+          5,
+          [30, 30, 30],
+        );
+
+        await voidPlan(platinum.id);
+
+        expect(datesOf(await reload(gold.id))).toEqual(datesOf(gold));
+      });
+
+      test("voiding a plan that already ended moves nothing", async () => {
+        const [bronze, silver, gold] = await stackPlans(
+          "+251911000309",
+          40,
+          [30, 30, 30],
+        );
+
+        await voidPlan(bronze.id);
+
+        expect(datesOf(await reload(silver.id))).toEqual(datesOf(silver));
+        expect(datesOf(await reload(gold.id))).toEqual(datesOf(gold));
+      });
+
+      test("leaves other members' stacked plans alone", async () => {
+        const [silver] = await stackPlans("+251911000310", 5, [30, 30]);
+        const [, otherGold] = await stackPlans("+251911000311", 5, [30, 30]);
+
+        await voidPlan(silver.id);
+
+        expect(datesOf(await reload(otherGold.id))).toEqual(datesOf(otherGold));
+      });
+
+      test("a plan voided earlier is not pulled back into the stack", async () => {
+        const [silver, gold, platinum] = await stackPlans(
+          "+251911000312",
+          5,
+          [30, 30, 30],
+        );
+        await voidPlan(gold.id);
+        const now = new Date();
+
+        await voidPlan(silver.id, now);
+
+        const voidedGold = await reload(gold.id);
+        expect(voidedGold.status).toBe("voided");
+        expect(datesOf(voidedGold)).toEqual(datesOf(gold));
+        expect((await reload(platinum.id)).startDate).toEqual(now);
+      });
+
+      test("the next sale stacks on the moved plans, not on their old dates", async () => {
+        const [silver, gold] = await stackPlans("+251911000313", 5, [30, 30]);
+        await voidPlan(silver.id);
+
+        const sale = await sellTo(silver.memberId);
+
+        expect(sale.ok).toBe(true);
+        if (!sale.ok) return;
+        const movedGold = await reload(gold.id);
+        expect(sale.data.membership.startDate).toEqual(movedGold.endDate);
+      });
+
+      test("a sale at the same moment as a void still lands back to back", async () => {
+        const [silver] = await stackPlans("+251911000314", 5, [30, 30]);
+
+        const [voided, sale] = await Promise.all([
+          voidPlan(silver.id),
+          sellTo(silver.memberId),
+        ]);
+
+        expect(voided.ok && sale.ok).toBe(true);
+        const active = await connection
+          .select()
+          .from(memberships)
+          .where(
+            and(
+              eq(memberships.memberId, silver.memberId),
+              eq(memberships.status, "active"),
+            ),
+          )
+          .orderBy(asc(memberships.startDate));
+        expect(active).toHaveLength(2);
+        expect(active[0].startDate.getTime()).toBeLessThanOrEqual(Date.now());
+        expect(active[1].startDate).toEqual(active[0].endDate);
+      });
     });
   });
 
