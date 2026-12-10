@@ -667,10 +667,11 @@ describe("membership service integration tests (TDD)", () => {
       if (!detail.ok) return;
       expect(detail.data).toMatchObject({
         status: "voided",
-        voidedAt: now,
         voidedBy: staffId,
         voidReason: "Sold to the wrong member",
       });
+      // Bun's toMatchObject skips Date values, so the time is checked on its own.
+      expect(detail.data.voidedAt).toEqual(now);
     });
 
     test("keeps the voided sale in the list under the voided filter", async () => {
