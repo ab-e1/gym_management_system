@@ -1,4 +1,4 @@
-import { and, asc, count, desc, eq, gte, lt, ne, or } from "drizzle-orm";
+import { and, asc, count, desc, eq, gt, gte, lt, ne, or } from "drizzle-orm";
 import {
   connection,
   type DbOrTx,
@@ -483,6 +483,7 @@ export const getMembershipById = async (gymId: string, id: string) => {
 /**
  * Marks a sale as a staff mistake. A void is final: the sale stays on record
  * with who voided it, when and why, and it no longer counts as paid time.
+ * Plans stacked behind it move up to close the gap, each keeping its length.
  */
 export const voidMembership = async (
   gymId: string,
@@ -491,48 +492,90 @@ export const voidMembership = async (
   voidReason: string,
   now: Date = new Date(),
 ) => {
-  // Checking the status inside the update means two voids at once cannot both win.
-  const [voided] = await connection
-    .update(memberships)
-    .set({ status: "voided", voidedAt: now, voidedBy, voidReason })
-    .where(
-      and(
-        eq(memberships.id, id),
-        eq(memberships.gymId, gymId),
-        ne(memberships.status, "voided"),
-      ),
-    )
-    .returning();
+  return await connection.transaction(async (tx) => {
+    const [target] = await tx
+      .select({ memberId: memberships.memberId })
+      .from(memberships)
+      .where(and(eq(memberships.gymId, gymId), eq(memberships.id, id)));
+    if (!target) {
+      return {
+        ok: false as const,
+        error: {
+          code: "NOT_FOUND",
+          message: "Membership not found with the provided ID",
+        },
+        status: 404 as ContentfulStatusCode,
+      };
+    }
 
-  if (voided) {
+    // The same lock a sale takes, so a void and a sale for this member run one after the other.
+    await tx
+      .select({ id: members.id })
+      .from(members)
+      .where(and(eq(members.gymId, gymId), eq(members.id, target.memberId)))
+      .for("update");
+
+    // Checking the status inside the update means two voids at once cannot both win.
+    const [voided] = await tx
+      .update(memberships)
+      .set({ status: "voided", voidedAt: now, voidedBy, voidReason })
+      .where(
+        and(
+          eq(memberships.id, id),
+          eq(memberships.gymId, gymId),
+          ne(memberships.status, "voided"),
+        ),
+      )
+      .returning();
+    if (!voided) {
+      return {
+        ok: false as const,
+        error: {
+          code: "ALREADY_VOIDED",
+          message: "This membership is already voided",
+        },
+        status: 409 as ContentfulStatusCode,
+      };
+    }
+
+    // A plan that had already ended leaves no gap, so nothing needs to move.
+    if (voided.endDate >= now) {
+      // Only plans queued behind the voided one move; plans in front keep their dates.
+      const stackedMemberships = await tx
+        .select()
+        .from(memberships)
+        .where(
+          and(
+            eq(memberships.gymId, gymId),
+            eq(memberships.memberId, target.memberId),
+            eq(memberships.status, "active"),
+            gt(memberships.startDate, now),
+            gt(memberships.startDate, voided.startDate),
+          ),
+        )
+        .orderBy(asc(memberships.startDate));
+
+      // The first takes the voided plan's slot, or starts now if that slot had already begun.
+      let nextStart = voided.startDate > now ? voided.startDate : now;
+      for (const stacked of stackedMemberships) {
+        const days = Math.round(
+          (stacked.endDate.getTime() - stacked.startDate.getTime()) / DAY_MS,
+        );
+        const endDate = calculateMembershipEndDate(nextStart, days);
+        await tx
+          .update(memberships)
+          .set({ startDate: nextStart, endDate })
+          .where(
+            and(eq(memberships.gymId, gymId), eq(memberships.id, stacked.id)),
+          );
+        nextStart = endDate;
+      }
+    }
+
     return {
       ok: true as const,
       data: voided,
       status: 200 as ContentfulStatusCode,
     };
-  }
-
-  const [existing] = await connection
-    .select({ id: memberships.id })
-    .from(memberships)
-    .where(and(eq(memberships.id, id), eq(memberships.gymId, gymId)));
-
-  if (existing) {
-    return {
-      ok: false as const,
-      error: {
-        code: "ALREADY_VOIDED",
-        message: "This membership is already voided",
-      },
-      status: 409 as ContentfulStatusCode,
-    };
-  }
-  return {
-    ok: false as const,
-    error: {
-      code: "NOT_FOUND",
-      message: "Membership not found with the provided ID",
-    },
-    status: 404 as ContentfulStatusCode,
-  };
+  });
 };
