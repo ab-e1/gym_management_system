@@ -365,35 +365,73 @@ describe("integration test for the staff services", () => {
     });
   });
 
-  describe("deleteStaffToggle", () => {
-    test("deleteStaffToggle should soft delete active staff", async () => {
-      const deleteToggleResult = await staffService.deleteStaffToggle(
-        `${gymId}`,
-        existingStaffCoach.id,
-      );
-      expect(deleteToggleResult.ok).toBe(true);
-      expect(deleteToggleResult.status).toBe(200);
+  describe("archiveStaff", () => {
+    const isDeleted = async (id: string) => {
+      const [badge] = await connection
+        .select({ isDeleted: gymStaff.isDeleted })
+        .from(gymStaff)
+        .where(eq(gymStaff.id, id));
+      return badge.isDeleted;
+    };
+
+    test("archiveStaff should archive active staff", async () => {
+      const result = await staffService.archiveStaff(`${gymId}`, existingStaffCoach.id);
+      expect(result).toEqual({ ok: true, data: { message: "staff archived successfully" }, status: 200 });
+      expect(await isDeleted(existingStaffCoach.id)).toBe(true);
     });
 
-    test("deleteStaffToggle should recover soft deleted staff on second call", async () => {
-      const recoverToggleResult = await staffService.deleteStaffToggle(
-        `${gymId}`,
-        existingStaffCoach.id,
-      );
-      expect(recoverToggleResult.ok).toBe(true);
-      expect(recoverToggleResult.status).toBe(200);
+    test("archiveStaff called again keeps the staff archived, so a retried request is safe", async () => {
+      const retry = await staffService.archiveStaff(`${gymId}`, existingStaffCoach.id);
+      expect(retry.ok).toBe(true);
+      expect(await isDeleted(existingStaffCoach.id)).toBe(true);
     });
 
-    test("deleteStaffToggle should fail with 404 for non-existent staff ID", async () => {
-      const nonExistentToggleResult = await staffService.deleteStaffToggle(
+    test("archiveStaff should fail with 404 for non-existent staff ID", async () => {
+      const result = await staffService.archiveStaff(
         `${gymId}`,
         "00000000-0000-0000-0000-000000000000",
       );
-      expect(nonExistentToggleResult.ok).toBe(false);
-      expect(nonExistentToggleResult.status).toBe(404);
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(404);
     });
 
-    test("deleteStaffToggle should purge active sessions when staff is soft deleted", async () => {
+    test("archiveStaff should refuse to archive the owner, so the gym is never locked out", async () => {
+      await connection.insert(sessions).values({
+        userId: gymOwner.userId,
+        activeGymId: gymId,
+        token: "token-owner-archive-guard",
+        expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
+      });
+
+      const result = await staffService.archiveStaff(`${gymId}`, gymOwner.id);
+
+      expect(result).toMatchObject({ ok: false, status: 404, error: { code: "NOT_FOUND" } });
+      expect(await isDeleted(gymOwner.id)).toBe(false);
+      const ownerSessions = await connection
+        .select()
+        .from(sessions)
+        .where(eq(sessions.token, "token-owner-archive-guard"));
+      expect(ownerSessions.length).toBe(1);
+    });
+
+    test("archiveStaff from another gym should fail with 404 and leave the badge untouched", async () => {
+      await connection
+        .update(gymStaff)
+        .set({ isDeleted: false })
+        .where(eq(gymStaff.id, existingStaffCoach.id));
+      const [otherGym] = await connection
+        .insert(gyms)
+        .values({ name: "Other Staff Gym", slug: "other-staff-gym" })
+        .returning();
+
+      const result = await staffService.archiveStaff(otherGym.id, existingStaffCoach.id);
+
+      expect(result.ok).toBe(false);
+      expect(result.status).toBe(404);
+      expect(await isDeleted(existingStaffCoach.id)).toBe(false);
+    });
+
+    test("archiveStaff should purge active sessions when staff is archived", async () => {
       // Seed a session for existingStaffCoach
       await connection.insert(sessions).values({
         userId: existingStaffCoach.userId,
@@ -402,8 +440,7 @@ describe("integration test for the staff services", () => {
         expiresAt: new Date(Date.now() + 1000 * 60 * 60 * 24),
       });
 
-      // Soft delete existingStaffCoach
-      await staffService.deleteStaffToggle(`${gymId}`, existingStaffCoach.id);
+      await staffService.archiveStaff(`${gymId}`, existingStaffCoach.id);
 
       // Verify session was nuked
       const activeSessions = await connection
@@ -414,7 +451,7 @@ describe("integration test for the staff services", () => {
       expect(activeSessions.length).toBe(0);
     });
 
-    test("deleteStaffToggle should only purge sessions for the target gym and preserve other gym sessions", async () => {
+    test("archiveStaff should only purge sessions for the target gym and preserve other gym sessions", async () => {
       // 1. Recover existingStaffCoach badge so it's active
       await connection
         .update(gymStaff)
@@ -448,8 +485,8 @@ describe("integration test for the staff services", () => {
         },
       ]);
 
-      // 4. Soft-delete staff badge at Gym 1
-      const res = await staffService.deleteStaffToggle(
+      // 4. Archive staff badge at Gym 1
+      const res = await staffService.archiveStaff(
         `${gymId}`,
         existingStaffCoach.id,
       );

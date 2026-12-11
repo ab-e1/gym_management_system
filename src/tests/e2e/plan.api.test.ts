@@ -220,6 +220,45 @@ describe("test for the whole plan route", () => {
     expect(body.ok).toBe(true);
   });
 
+  test("POST /api/v1/plans/:id/restore - should bring back an archived plan with owner role", async () => {
+    const [archivedPlan] = await connection
+      .insert(membershipPlans)
+      .values({ gymId, name: "archived plan to restore", price: 2000, duration: 30, isDeleted: true })
+      .returning();
+
+    const res = await app.request(`/api/v1/plans/${archivedPlan.id}/restore`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    expect(res.status).toBe(200);
+
+    const getRes = await app.request(`/api/v1/plans/${archivedPlan.id}`, {
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    expect(getRes.status).toBe(200);
+  });
+
+  test("POST /api/v1/plans/:id/restore - should fail with 403 with staff role", async () => {
+    const [archivedPlan] = await connection
+      .insert(membershipPlans)
+      .values({ gymId, name: "archived plan staff cannot restore", price: 2000, duration: 30, isDeleted: true })
+      .returning();
+
+    const res = await app.request(`/api/v1/plans/${archivedPlan.id}/restore`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${staffToken}` },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  test("POST /api/v1/plans/:id/restore - should fail with 404 for a non-existent plan", async () => {
+    const res = await app.request(`/api/v1/plans/00000000-0000-0000-0000-000000000000/restore`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    expect(res.status).toBe(404);
+  });
+
   test("GET /api/v1/plans/:id - should pass with 200 with/without owner role", async () => {
     const [testMembershipPlan] = await connection
       .insert(membershipPlans)

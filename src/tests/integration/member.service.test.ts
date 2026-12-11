@@ -187,13 +187,20 @@ describe("integration test for member services", () => {
     expect(crossTenantUpdateResult.ok).toBe(false);
     expect(crossTenantUpdateResult.status).toBe(404);
 
-    // 3. Delete toggle member from Gym A using Gym B ID -> 404 NOT_FOUND
-    const crossTenantDeleteResult = await userService.deleteMemberToggle(
+    // 3. Archive or restore member from Gym A using Gym B ID -> 404 NOT_FOUND
+    const crossTenantArchiveResult = await userService.archiveMember(
       unauthorizedGym.id,
       authorizedMember.id,
     );
-    expect(crossTenantDeleteResult.ok).toBe(false);
-    expect(crossTenantDeleteResult.status).toBe(404);
+    expect(crossTenantArchiveResult.ok).toBe(false);
+    expect(crossTenantArchiveResult.status).toBe(404);
+
+    const crossTenantRestoreResult = await userService.restoreMember(
+      unauthorizedGym.id,
+      authorizedMember.id,
+    );
+    expect(crossTenantRestoreResult.ok).toBe(false);
+    expect(crossTenantRestoreResult.status).toBe(404);
 
     // 4. List members in Gym B -> Must NOT contain member from Gym A
     const crossTenantListResult = await userService.getAllMembers(
@@ -326,23 +333,75 @@ describe("integration test for member services", () => {
     }
   });
 
-  test("toggle should pass by changing isDeleted to true and back to false", async () => {
-    const [memberToToggle] = await connection
-      .insert(members)
-      .values({
-        name: "Mulugeta Member",
-        gymId: primaryGymId,
-        phoneNumber: "+251988998877",
-        isDeleted: true,
-      })
-      .returning();
+  describe("archiving and restoring", () => {
+    const isDeleted = async (id: string) => {
+      const [row] = await connection
+        .select({ isDeleted: members.isDeleted })
+        .from(members)
+        .where(eq(members.id, id));
+      return row.isDeleted;
+    };
 
-    const toggleResult = await userService.deleteMemberToggle(
-      primaryGymId,
-      memberToToggle.id,
-    );
+    test("archiving a member marks them archived", async () => {
+      const [member] = await connection
+        .insert(members)
+        .values({ name: "Mulugeta Member", gymId: primaryGymId, phoneNumber: "+251988998877" })
+        .returning();
 
-    expect(toggleResult.ok).toBe(true);
+      const result = await userService.archiveMember(primaryGymId, member.id);
+
+      expect(result).toEqual({ ok: true, data: { message: "member archived successfully" }, status: 200 });
+      expect(await isDeleted(member.id)).toBe(true);
+    });
+
+    test("archiving the same member twice leaves them archived, so a retried request is safe", async () => {
+      const [member] = await connection
+        .insert(members)
+        .values({ name: "Retry Member", gymId: primaryGymId, phoneNumber: "+251988998878" })
+        .returning();
+
+      const first = await userService.archiveMember(primaryGymId, member.id);
+      const retry = await userService.archiveMember(primaryGymId, member.id);
+
+      expect(first.ok).toBe(true);
+      expect(retry.ok).toBe(true);
+      expect(await isDeleted(member.id)).toBe(true);
+    });
+
+    test("restoring an archived member brings them back", async () => {
+      const [member] = await connection
+        .insert(members)
+        .values({ name: "Restored Member", gymId: primaryGymId, phoneNumber: "+251988998879", isDeleted: true })
+        .returning();
+
+      const result = await userService.restoreMember(primaryGymId, member.id);
+
+      expect(result).toEqual({ ok: true, data: { message: "member restored successfully" }, status: 200 });
+      expect(await isDeleted(member.id)).toBe(false);
+    });
+
+    test("restoring the same member twice leaves them active", async () => {
+      const [member] = await connection
+        .insert(members)
+        .values({ name: "Restore Retry", gymId: primaryGymId, phoneNumber: "+251988998880", isDeleted: true })
+        .returning();
+
+      await userService.restoreMember(primaryGymId, member.id);
+      const retry = await userService.restoreMember(primaryGymId, member.id);
+
+      expect(retry.ok).toBe(true);
+      expect(await isDeleted(member.id)).toBe(false);
+    });
+
+    test("archiving or restoring an unknown member fails with 404", async () => {
+      const unknownId = "00000000-0000-0000-0000-000000000000";
+
+      const archive = await userService.archiveMember(primaryGymId, unknownId);
+      const restore = await userService.restoreMember(primaryGymId, unknownId);
+
+      expect(archive).toMatchObject({ ok: false, status: 404, error: { code: "NOT_FOUND" } });
+      expect(restore).toMatchObject({ ok: false, status: 404, error: { code: "NOT_FOUND" } });
+    });
   });
 
   test("creating member should fail with 409 CONFLICT if email already exists in the gym", async () => {

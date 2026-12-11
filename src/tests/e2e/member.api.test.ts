@@ -1,4 +1,5 @@
 import { test, describe, expect, beforeAll, afterAll } from "bun:test";
+import { eq } from "drizzle-orm";
 
 import app from "../../app.ts";
 import { connection } from "../../config/connection.ts";
@@ -662,43 +663,59 @@ describe("Member API - End-to-End Test Suite", () => {
     });
   });
 
-  describe("Member Soft-Delete & Reactivation Toggle (DELETE /api/v1/members/:id)", () => {
-    test("DELETE /api/v1/members/:id should pass with 200 when soft-deleted by staff", async () => {
-      const res = await app.request(`/api/v1/members/${activeMemberId}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${staffToken}`,
-        },
-      });
+  describe("Archive (DELETE /api/v1/members/:id) and restore (POST /api/v1/members/:id/restore)", () => {
+    const send = (method: string, path: string, token = staffToken) =>
+      app.request(path, { method, headers: { Authorization: `Bearer ${token}` } });
+
+    test("DELETE /api/v1/members/:id should archive the member", async () => {
+      const res = await send("DELETE", `/api/v1/members/${activeMemberId}`);
       const result = (await res.json()) as any;
       expect(res.status).toBe(200);
-      expect(result.ok).toBe(true);
-      expect(result.data).toContain("soft-deleted");
+      expect(result).toMatchObject({ ok: true, data: "member archived successfully" });
     });
 
-    test("DELETE /api/v1/members/:id should pass with 200 and recover member when toggled again", async () => {
-      const res = await app.request(`/api/v1/members/${activeMemberId}`, {
-        method: "DELETE",
-        headers: {
-          Authorization: `Bearer ${staffToken}`,
-        },
-      });
+    test("DELETE /api/v1/members/:id sent again keeps the member archived", async () => {
+      const res = await send("DELETE", `/api/v1/members/${activeMemberId}`);
+      expect(res.status).toBe(200);
+
+      const [row] = await connection
+        .select({ isDeleted: members.isDeleted })
+        .from(members)
+        .where(eq(members.id, activeMemberId));
+      expect(row.isDeleted).toBe(true);
+    });
+
+    test("POST /api/v1/members/:id/restore should bring the member back", async () => {
+      const res = await send("POST", `/api/v1/members/${activeMemberId}/restore`);
       const result = (await res.json()) as any;
       expect(res.status).toBe(200);
-      expect(result.ok).toBe(true);
-      expect(result.data).toContain("recovered");
+      expect(result).toMatchObject({ ok: true, data: "member restored successfully" });
+
+      const [row] = await connection
+        .select({ isDeleted: members.isDeleted })
+        .from(members)
+        .where(eq(members.id, activeMemberId));
+      expect(row.isDeleted).toBe(false);
     });
 
-    test("DELETE /api/v1/members/:id should fail with 404 for non-existent member ID", async () => {
-      const res = await app.request(
-        `/api/v1/members/00000000-0000-0000-0000-000000000000`,
-        {
-          method: "DELETE",
-          headers: {
-            Authorization: `Bearer ${staffToken}`,
-          },
-        },
-      );
+    test("DELETE and restore should fail with 404 for a non-existent member ID", async () => {
+      const unknown = "00000000-0000-0000-0000-000000000000";
+      expect((await send("DELETE", `/api/v1/members/${unknown}`)).status).toBe(404);
+      expect((await send("POST", `/api/v1/members/${unknown}/restore`)).status).toBe(404);
+    });
+
+    test("POST /api/v1/members/:id/restore should fail with 400 for a malformed id", async () => {
+      const res = await send("POST", "/api/v1/members/not-a-uuid/restore");
+      expect(res.status).toBe(400);
+    });
+
+    test("POST /api/v1/members/:id/restore should fail with 403 for the coach role", async () => {
+      const res = await send("POST", `/api/v1/members/${activeMemberId}/restore`, unauthorizedToken);
+      expect(res.status).toBe(403);
+    });
+
+    test("POST /api/v1/members/:id/restore from Gym 2 should fail with 404", async () => {
+      const res = await send("POST", `/api/v1/members/${activeMemberId}/restore`, gym2StaffToken);
       expect(res.status).toBe(404);
     });
   });

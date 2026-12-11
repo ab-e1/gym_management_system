@@ -30,6 +30,6 @@ staffRoute.patch(
   staffController.updateStaff,
 );
 
-staffRoute.delete("/:id", staffController.deleteStaffToggle);
+staffRoute.delete("/:id", staffController.archiveStaff);
 
 export default staffRoute;

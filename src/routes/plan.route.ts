@@ -50,7 +50,14 @@ planRoute.delete(
   "/:id",
   requiredAuth,
   requiredRole("owner"),
-  planController.deletePlan,
+  planController.archivePlan,
+);
+
+planRoute.post(
+  "/:id/restore",
+  requiredAuth,
+  requiredRole("owner"),
+  planController.unArchivePlan,
 );
 
 export default planRoute;

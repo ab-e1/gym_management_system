@@ -31,6 +31,7 @@ memberRoute.patch(
   memberController.updateMember,
 );
 
-memberRoute.delete("/:id", memberController.deleteMemberToggle);
+memberRoute.delete("/:id", memberController.archiveMember);
+memberRoute.post("/:id/restore", memberController.unArchiveMember);
 
 export default memberRoute;

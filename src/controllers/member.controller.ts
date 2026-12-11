@@ -72,7 +72,7 @@ export const updateMember = async (c: Context) => {
   return success(c, result.data, result.status);
 };
 
-export const deleteMemberToggle = async (c: Context) => {
+export const archiveMember = async (c: Context) => {
   const id = c.req.param("id");
   const gymId = c.get("gymId");
   if (!isValidUUID(id)) {
@@ -85,7 +85,26 @@ export const deleteMemberToggle = async (c: Context) => {
       400 as ContentfulStatusCode,
     );
   }
-  const result = await memberServices.deleteMemberToggle(gymId, id);
+  const result = await memberServices.archiveMember(gymId, id);
+  if (!result.ok) {
+    return failure(c, result.error, result.status);
+  }
+  return success(c, result.data.message, result.status);
+};
+export const unArchiveMember = async (c: Context) => {
+  const id = c.req.param("id");
+  const gymId = c.get("gymId");
+  if (!isValidUUID(id)) {
+    return failure(
+      c,
+      {
+        code: "BAD_REQUEST",
+        message: "A valid member UUID is required",
+      },
+      400 as ContentfulStatusCode,
+    );
+  }
+  const result = await memberServices.restoreMember(gymId, id);
   if (!result.ok) {
     return failure(c, result.error, result.status);
   }
