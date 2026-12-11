@@ -129,8 +129,8 @@ describe("plan service integration tests", () => {
     }
   });
 
-  test("plan should be soft-deleted instead of hard deleted with valid id", async () => {
-    const result = await planSevices.deletePlan(`${gymId}`, createdPlanId);
+  test("archiving a plan keeps the row and marks it archived", async () => {
+    const result = await planSevices.archivePlan(`${gymId}`, createdPlanId);
     expect(result.ok).toBe(true);
     if (result.ok) {
       expect(result.status).toBe(200);
@@ -169,28 +169,46 @@ describe("plan service integration tests", () => {
     }
   });
 
-  test("deleting an already soft-deleted plan should recover/reactivate it (toggle)", async () => {
-    const recoverResult = await planSevices.deletePlan(
-      `${gymId}`,
-      createdPlanId,
-    );
-    expect(recoverResult.ok).toBe(true);
+  test("archiving an archived plan again keeps it archived, so a retried request is safe", async () => {
+    const retry = await planSevices.archivePlan(`${gymId}`, createdPlanId);
+    expect(retry.ok).toBe(true);
 
     const [rawPlan] = await connection
-      .select()
+      .select({ isDeleted: membershipPlans.isDeleted })
       .from(membershipPlans)
-      .where(
-        and(
-          eq(membershipPlans.id, createdPlanId),
-          eq(membershipPlans.gymId, gymId),
-        ),
-      );
+      .where(eq(membershipPlans.id, createdPlanId));
+    expect(rawPlan.isDeleted).toBe(true);
+  });
 
-    expect((rawPlan as any).isDeleted).toBe(false);
+  test("restoring an archived plan makes it sellable again", async () => {
+    const result = await planSevices.restorePlan(`${gymId}`, createdPlanId);
+    expect(result).toEqual({
+      ok: true,
+      data: { message: "membership plan is restored successfully" },
+      status: 200,
+    });
 
-    // Should now be retrievable again
     const getResult = await planSevices.getPlanById(`${gymId}`, createdPlanId);
     expect(getResult.ok).toBe(true);
+  });
+
+  test("restoring a plan from another gym fails with 404 and leaves it untouched", async () => {
+    const [otherGym] = await connection
+      .insert(gyms)
+      .values({ name: "Other Plan Gym", slug: "other-plan-gym" })
+      .returning();
+    await planSevices.archivePlan(`${gymId}`, createdPlanId);
+
+    const result = await planSevices.restorePlan(otherGym.id, createdPlanId);
+    expect(result).toMatchObject({ ok: false, status: 404, error: { code: "NOT_FOUND" } });
+
+    const [rawPlan] = await connection
+      .select({ isDeleted: membershipPlans.isDeleted })
+      .from(membershipPlans)
+      .where(eq(membershipPlans.id, createdPlanId));
+    expect(rawPlan.isDeleted).toBe(true);
+
+    await planSevices.restorePlan(`${gymId}`, createdPlanId);
   });
 
   test("soft-deleting a plan with an active membership reference should succeed without FK violation", async () => {
@@ -225,7 +243,7 @@ describe("plan service integration tests", () => {
     });
 
     // 4. Delete the plan - with soft delete, this succeeds! With hard delete, Postgres throws 23503 FK violation.
-    const deleteRes = await planSevices.deletePlan(`${gymId}`, planId);
+    const deleteRes = await planSevices.archivePlan(`${gymId}`, planId);
     expect(deleteRes.ok).toBe(true);
     if (deleteRes.ok) {
       expect(deleteRes.status).toBe(200);
@@ -242,16 +260,14 @@ describe("plan service integration tests", () => {
     expect((persistedPlan as any).isDeleted).toBe(true);
   });
 
-  test("plan should fail when deleting with invalid id", async () => {
-    const result = await planSevices.deletePlan(
-      `${gymId}`,
-      "00000000-0000-0000-0000-000000000000",
-    );
-    expect(result.ok).toBe(false);
-    if (!result.ok) {
-      expect(result.error.code).toBe("NOT_FOUND");
-      expect(result.status).toBe(404);
-    }
+  test("archiving or restoring an unknown plan fails with 404", async () => {
+    const unknownId = "00000000-0000-0000-0000-000000000000";
+
+    const archive = await planSevices.archivePlan(`${gymId}`, unknownId);
+    const restore = await planSevices.restorePlan(`${gymId}`, unknownId);
+
+    expect(archive).toMatchObject({ ok: false, status: 404, error: { code: "NOT_FOUND" } });
+    expect(restore).toMatchObject({ ok: false, status: 404, error: { code: "NOT_FOUND" } });
   });
 
   afterAll(async () => {

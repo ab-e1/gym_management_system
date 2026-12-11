@@ -67,7 +67,7 @@ export const updatePlan = async (c: Context) => {
   return success(c, result.data, result.status);
 };
 
-export const deletePlan = async (c: Context) => {
+export const archivePlan = async (c: Context) => {
   const id = c.req.param("id");
   const gymId = c.get("gymId");
 
@@ -79,7 +79,27 @@ export const deletePlan = async (c: Context) => {
     );
   }
 
-  const result = await planServices.deletePlan(gymId, id);
+  const result = await planServices.archivePlan(gymId, id);
+  if (!result.ok) {
+    return failure(c, result.error, result.status);
+  }
+
+  return success(c, result.data, result.status);
+};
+
+export const unArchivePlan = async (c: Context) => {
+  const id = c.req.param("id");
+  const gymId = c.get("gymId");
+
+  if (!isValidUUID(id)) {
+    return failure(
+      c,
+      { code: "BAD_REQUEST", message: "A valid plan UUID is required" },
+      400 as ContentfulStatusCode,
+    );
+  }
+
+  const result = await planServices.restorePlan(gymId, id);
   if (!result.ok) {
     return failure(c, result.error, result.status);
   }

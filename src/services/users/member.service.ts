@@ -277,36 +277,51 @@ export const updateMember = async (
   };
 };
 
-export const deleteMemberToggle = async (gymId: string, id: string) => {
-  const [targetUser] = await connection
-    .select()
-    .from(members)
-    .where(and(eq(members.id, id), eq(members.gymId, gymId)));
-
-  if (!targetUser) {
+export const archiveMember = async (gymId: string, id: string) => {
+  const [archivedMember] = await connection
+    .update(members)
+    .set({ isDeleted: true })
+    .where(and(eq(members.gymId, gymId), eq(members.id, id)))
+    .returning();
+  if (!archivedMember) {
     return {
       ok: false as const,
       error: {
         code: "NOT_FOUND",
-        message: "Member not found with the provided ID",
+        message: "no member found with the provided Id",
       },
       status: 404 as ContentfulStatusCode,
     };
   }
-
-  const newDeleteState = !targetUser.isDeleted;
-
-  await connection
-    .update(members)
-    .set({ isDeleted: newDeleteState })
-    .where(and(eq(members.id, id), eq(members.gymId, gymId)));
-
   return {
     ok: true as const,
     data: {
-      message: newDeleteState
-        ? "Member soft-deleted successfully"
-        : "Member recovered successfully",
+      message: "member archived successfully",
+    },
+    status: 200 as ContentfulStatusCode,
+  };
+};
+
+export const restoreMember = async (gymId: string, id: string) => {
+  const [unArchivedMember] = await connection
+    .update(members)
+    .set({ isDeleted: false })
+    .where(and(eq(members.gymId, gymId), eq(members.id, id)))
+    .returning();
+  if (!unArchivedMember) {
+    return {
+      ok: false as const,
+      error: {
+        code: "NOT_FOUND",
+        message: "no member found with the provided Id",
+      },
+      status: 404 as ContentfulStatusCode,
+    };
+  }
+  return {
+    ok: true as const,
+    data: {
+      message: "member restored successfully",
     },
     status: 200 as ContentfulStatusCode,
   };

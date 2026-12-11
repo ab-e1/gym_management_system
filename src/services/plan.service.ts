@@ -166,38 +166,51 @@ export const updatePlan = async (
   return { ok: true as const, data: plan, status: 200 as ContentfulStatusCode };
 };
 
-export const deletePlan = async (gymId: string, id: string) => {
-  const [targetPlan] = await connection
-    .select()
-    .from(membershipPlans)
-    .where(and(eq(membershipPlans.id, id), eq(membershipPlans.gymId, gymId)));
-
-  if (!targetPlan) {
+export const archivePlan = async (gymId: string, id: string) => {
+  const [archivedPlan] = await connection
+    .update(membershipPlans)
+    .set({ isDeleted: true })
+    .where(and(eq(membershipPlans.gymId, gymId), eq(membershipPlans.id, id)))
+    .returning();
+  if (!archivedPlan) {
     return {
       ok: false as const,
       error: {
         code: "NOT_FOUND",
-        message: "plan not found with the given id",
+        message: "no membership plans found with the provided id",
       },
       status: 404 as ContentfulStatusCode,
     };
   }
-
-  const newDeleteState = !targetPlan.isDeleted;
-
-  const [updatedPlan] = await connection
-    .update(membershipPlans)
-    .set({ isDeleted: newDeleteState })
-    .where(and(eq(membershipPlans.id, id), eq(membershipPlans.gymId, gymId)))
-    .returning();
-
   return {
     ok: true as const,
     data: {
-      ...updatedPlan,
-      message: newDeleteState
-        ? "Plan soft-deleted successfully"
-        : "Plan recovered successfully",
+      message: "membership plan is archived successfully",
+    },
+    status: 200 as ContentfulStatusCode,
+  };
+};
+
+export const restorePlan = async (gymId: string, id: string) => {
+  const [unArchivedPlan] = await connection
+    .update(membershipPlans)
+    .set({ isDeleted: false })
+    .where(and(eq(membershipPlans.gymId, gymId), eq(membershipPlans.id, id)))
+    .returning();
+  if (!unArchivedPlan) {
+    return {
+      ok: false as const,
+      error: {
+        code: "NOT_FOUND",
+        message: "no membership plans found with the provided id",
+      },
+      status: 404 as ContentfulStatusCode,
+    };
+  }
+  return {
+    ok: true as const,
+    data: {
+      message: "membership plan is restored successfully",
     },
     status: 200 as ContentfulStatusCode,
   };

@@ -413,61 +413,48 @@ export const updateStaff = async (
     };
   });
 };
-
-export const deleteStaffToggle = async (gymId: string, id: string) => {
-  const [targetUser] = await connection
-    .select({
-      id: gymStaff.id,
-      userId: gymStaff.userId,
-      isDeleted: gymStaff.isDeleted,
-    })
-    .from(gymStaff)
-    .where(
-      and(
-        eq(gymStaff.id, id),
-        eq(gymStaff.gymId, gymId),
-        ne(gymStaff.role, "owner"),
-      ),
-    );
-
-  if (!targetUser) {
-    return {
-      ok: false as const,
-      error: {
-        code: "NOT_FOUND",
-        message: "Staff member not found with the provided ID",
-      },
-      status: 404 as ContentfulStatusCode,
-    };
-  }
-  const newDeleteState = !targetUser.isDeleted;
-
-  await connection
-    .update(gymStaff)
-    .set({ isDeleted: newDeleteState })
-    .where(and(eq(gymStaff.id, targetUser.id), eq(gymStaff.gymId, gymId)));
-
-  if (newDeleteState) {
-    await connection
+export const archiveStaff = async (gymId: string, id: string) => {
+  return await connection.transaction(async (tx) => {
+    const [archivedStaff] = await tx
+      .update(gymStaff)
+      .set({ isDeleted: true })
+      .where(
+        and(
+          eq(gymStaff.gymId, gymId),
+          eq(gymStaff.id, id),
+          ne(gymStaff.role, "owner"),
+        ),
+      )
+      .returning();
+    if (!archivedStaff) {
+      return {
+        ok: false as const,
+        error: {
+          code: "NOT_FOUND",
+          message: "no staff found with the provided Id",
+        },
+        status: 404 as ContentfulStatusCode,
+      };
+    }
+    await tx
       .delete(sessions)
       .where(
         and(
-          eq(sessions.userId, targetUser.userId),
+          eq(sessions.userId, archivedStaff.userId),
           eq(sessions.activeGymId, gymId),
         ),
       );
-  }
 
-  return {
-    ok: true as const,
-    data: {
-      message: newDeleteState
-        ? "Staff member soft-deleted successfully"
-        : "Staff member recovered successfully",
-    },
-    status: 200 as ContentfulStatusCode,
-  };
+    return {
+      ok: true as const,
+      data: {
+        message: "staff archived successfully",
+      },
+      status: 200 as ContentfulStatusCode,
+    };
+  });
 };
+
 /**
  * Promotes an existing CRM gym member to a staff/coach/ role.
  *

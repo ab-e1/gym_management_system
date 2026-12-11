@@ -646,8 +646,8 @@ describe("Staff API - End-to-End Test Suite", () => {
     });
   });
 
-  describe("DELETE /api/v1/staff/:id (Toggle Soft Delete)", () => {
-    test("should soft delete staff when toggled by owner", async () => {
+  describe("DELETE /api/v1/staff/:id (archive)", () => {
+    test("should archive staff when called by owner", async () => {
       const res = await app.request(`/api/v1/staff/${staffId}`, {
         method: "DELETE",
         headers: {
@@ -657,22 +657,23 @@ describe("Staff API - End-to-End Test Suite", () => {
       const result = (await res.json()) as any;
       expect(res.status).toBe(200);
       expect(result.ok).toBe(true);
-      expect(result.data.message).toBe(
-        "Staff member soft-deleted successfully",
-      );
+      expect(result.data.message).toBe("staff archived successfully");
     });
 
-    test("should recover soft-deleted staff on second toggle", async () => {
+    test("should keep staff archived when DELETE is sent again", async () => {
       const res = await app.request(`/api/v1/staff/${staffId}`, {
         method: "DELETE",
         headers: {
           Authorization: `Bearer ${ownerToken}`,
         },
       });
-      const result = (await res.json()) as any;
       expect(res.status).toBe(200);
-      expect(result.ok).toBe(true);
-      expect(result.data.message).toBe("Staff member recovered successfully");
+
+      const [badge] = await connection
+        .select({ isDeleted: gymStaff.isDeleted })
+        .from(gymStaff)
+        .where(eq(gymStaff.id, staffId));
+      expect(badge.isDeleted).toBe(true);
     });
 
     test("should not let the owner archive their own badge (gym lockout)", async () => {
@@ -836,7 +837,11 @@ describe("Staff API - End-to-End Test Suite", () => {
     });
 
     test("POST /api/v1/staff/:id/rehire should fail with 404 when staff member is currently active", async () => {
-      // staffId is currently recovered/active
+      await connection
+        .update(gymStaff)
+        .set({ isDeleted: false, status: "active" })
+        .where(eq(gymStaff.id, staffId));
+
       const res = await app.request(`/api/v1/staff/${staffId}/rehire`, {
         method: "POST",
         headers: {
@@ -847,7 +852,7 @@ describe("Staff API - End-to-End Test Suite", () => {
     });
 
     test("POST /api/v1/staff/:id/rehire should succeed with 200 when called by owner for archived staff", async () => {
-      // 1. First soft delete staff
+      // 1. First archive staff
       await app.request(`/api/v1/staff/${staffId}`, {
         method: "DELETE",
         headers: {

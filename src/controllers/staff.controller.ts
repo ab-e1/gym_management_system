@@ -64,7 +64,7 @@ export const updateStaff = async (c: Context) => {
   return success(c, result.data, result.status);
 };
 
-export const deleteStaffToggle = async (c: Context) => {
+export const archiveStaff = async (c: Context) => {
   const id = c.req.param("id");
   const gymId = c.get("gymId");
 
@@ -76,7 +76,7 @@ export const deleteStaffToggle = async (c: Context) => {
     );
   }
 
-  const result = await staffServices.deleteStaffToggle(gymId, id);
+  const result = await staffServices.archiveStaff(gymId, id);
 
   if (!result.ok) {
     return failure(c, result.error, result.status);
